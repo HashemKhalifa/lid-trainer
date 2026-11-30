@@ -1,0 +1,23 @@
+{
+  "name": "lid-trainer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "data": "python3 scripts/fetch_data.py"
+  },
+  "dependencies": {
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.1.7",
+    "@types/node": "^26.6.11",
+    "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
