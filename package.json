@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "data": "python3 scripts/fetch_data.py"
+    "data": "python3 scripts/fetch_data.py",
+    "deploy": "sh scripts/deploy.sh"
   },
   "dependencies": {
     "effect": "4.1.7"
@@ -19,5 +20,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.23.0"
 }
