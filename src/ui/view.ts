@@ -15,10 +15,16 @@ export interface BrowseState {
 }
 
 /** Per-device display preferences. Kept out of AppState: they say nothing about what you know. */
+export type Theme = 'system' | 'light' | 'dark'
+
 export interface Prefs {
   /** Show the English study translation under the German text. */
   readonly en: boolean
+  /** Appearance. 'system' follows the phone's light/dark setting. */
+  readonly theme: Theme
 }
+
+const THEMES: ReadonlyArray<readonly [Theme, string]> = [['system', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']]
 
 const STATUS_LABEL: Record<Status, string> = { new: 'Neu', weak: 'Falsch', learning: 'Lernend', mastered: 'Sicher' }
 const STATUS_ORDER: ReadonlyArray<Status> = ['mastered', 'learning', 'weak', 'new']
@@ -108,7 +114,7 @@ const ring = (value: number, total: number, caption: string, kind: string) => {
 
 const VERDICT_WORD = { citizenship: 'Einbürgerung', lid: 'bestanden', fail: 'nicht bestanden' } as const
 
-export const home = (state: AppState, catalog: Catalog) => {
+export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
   const pool = poolFor(catalog.questions, state.state)
   const counts: Record<Status, number> = { mastered: 0, learning: 0, weak: 0, new: 0 }
   for (const q of pool) counts[statusOf(state.progress[q.id])]++
@@ -137,6 +143,9 @@ export const home = (state: AppState, catalog: Catalog) => {
       <p class="muted small hint">„Sicher“ heißt ${MASTERED_STREAK}× in Folge richtig.</p>
       <label class="field"><span>Bundesland</span>
         <select data-change="setState"><option value="">Bitte wählen …</option>${options}</select></label>
+      <div class="field"><span>Darstellung</span>
+        <div class="segmented" role="radiogroup" aria-label="Darstellung">${THEMES.map(([value, name]) =>
+          `<button role="radio" aria-checked="${prefs.theme === value}" class="${prefs.theme === value ? 'on' : ''}" ${act('setTheme', value)}>${name}</button>`).join('')}</div></div>
     </section>
     <section class="actions">
       ${action('startLearn', '1', 'Lernen', readAll ? 'Alles gelesen · nochmal von vorn' : `Fragen mit Lösung lesen · weiter bei&nbsp;${read + 1}`, !readAll)}

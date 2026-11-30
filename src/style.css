@@ -18,7 +18,7 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --canvas: #131312; --surface: #1a1a18; --raised: #1f1f1d;
     --ink: #ebe5d8; --muted: #aca698; --faint: #7d786d;
     --line: #2e2d2a; --line-strong: #3a3935; --fill: #201f1d;
@@ -31,6 +31,20 @@
     --scrim: rgba(0, 0, 0, .5);
     color-scheme: dark;
   }
+}
+/* Chosen in the app: Dunkel. */
+:root[data-theme="dark"] {
+    --canvas: #131312; --surface: #1a1a18; --raised: #1f1f1d;
+    --ink: #ebe5d8; --muted: #aca698; --faint: #7d786d;
+    --line: #2e2d2a; --line-strong: #3a3935; --fill: #201f1d;
+    --accent: #e0655a; --accent-ink: #160f0e; --accent-soft: #2b201d;
+    --right: #8fbf98; --right-soft: #1b251d; --right-line: #3a5640;
+    --wrong: #e0655a; --wrong-soft: #2b1e1b; --wrong-line: #5c322c;
+    --learning: #c9a467; --new: #2e2d2a;
+    --paper-img: #f4efe4;
+    --flag-black: #050505; --flag-red: #c63d33; --flag-gold: #d9a82c; --flag-edge: #3a3935;
+    --scrim: rgba(0, 0, 0, .5);
+    color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -342,3 +356,8 @@ input[type=search]::placeholder { color: var(--faint); }
 #about h3 { font-size: .95rem; color: var(--ink); margin: 18px 0 4px; }
 #about p { margin: 0 0 10px; }
 #about a { color: var(--accent); }
+
+/* Appearance switch on home: Automatisch / Hell / Dunkel. */
+.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--fill); border: 1px solid var(--line); border-radius: 12px; }
+.segmented button { min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font: inherit; font-size: .92rem; }
+.segmented button.on { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong); }

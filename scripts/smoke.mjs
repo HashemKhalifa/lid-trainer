@@ -157,6 +157,25 @@ const enSeo = await en.evaluate(() => ({
 check(enSeo.lang === 'en' && enSeo.title.startsWith('German Citizenship Test') && enSeo.ld.includes('FAQPage') && enSeo.cta === URL, 'English page has its own metadata, FAQ data and links into the app')
 await en.close()
 
+// Appearance: Dunkel/Hell override the system setting, survive a reload, Automatisch follows it again.
+{
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  await page.emulateMedia({ colorScheme: 'light' })
+  const light = await bg()
+  await page.click('[data-action=setTheme][data-arg=dark]')
+  const dark = await bg()
+  check(dark !== light && await page.locator('[data-arg=dark].on').count() === 1, 'Dunkel switches to dark mode')
+  await page.reload()
+  await page.waitForSelector('text=Leben in Deutschland')
+  check(await bg() === dark && await page.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'dark mode is remembered across a reload')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.click('[data-action=setTheme][data-arg=light]')
+  check(await bg() === light, 'Hell stays light even when the phone is dark')
+  await page.click('[data-action=setTheme][data-arg=system]')
+  check(await bg() === dark, 'Automatisch follows the phone setting')
+  await page.emulateMedia({ colorScheme: 'light' })
+}
+
 // Images at full quality, zoom.
 await page.click('[data-action=browse]')
 await page.fill('#search', 'Wappen')

@@ -38,6 +38,10 @@ pnpm test         # domain, storage and catalogue tests
 pnpm build && pnpm preview --port 4173 & node scripts/smoke.mjs   # end-to-end in Chrome
 ```
 
+## Appearance
+
+Under **Darstellung** on the home screen, pick **Automatisch** (follows the iPhone's light/dark setting), **Hell** or **Dunkel**. The app remembers your choice.
+
 ## Your progress
 
 Progress is stored on the device in IndexedDB (older `localStorage` data moves over automatically). Use **Fortschritt sichern** on the home screen to save it as a file, e.g. in iCloud Drive, and **Wiederherstellen** to load it on a new phone.

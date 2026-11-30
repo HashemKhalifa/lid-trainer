@@ -19,9 +19,23 @@ const PREFS_KEY = 'lid.ui'
 const loadPrefs = (): view.Prefs => {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')
-    return { en: typeof raw === 'object' && raw !== null && 'en' in raw && raw.en === true }
+    const obj = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const theme = obj.theme === 'light' || obj.theme === 'dark' ? obj.theme : 'system'
+    return { en: obj.en === true, theme }
   } catch {
-    return { en: false }
+    return { en: false, theme: 'system' }
+  }
+}
+
+// index.html applies the saved theme before first paint; this keeps it in sync after a change.
+const applyTheme = (theme: view.Theme) => {
+  const root = document.documentElement
+  if (theme === 'system') delete root.dataset.theme
+  else root.dataset.theme = theme
+  const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name=theme-color]')) {
+    if (theme === 'system') meta.content = meta.media.includes('dark') ? '#131312' : '#fcf9f3'
+    else meta.content = dark ? '#131312' : '#fcf9f3'
   }
 }
 const savePrefs = (prefs: view.Prefs) => {
@@ -72,6 +86,7 @@ const program = Effect.gen(function* () {
   let screen: 'main' | 'browse' = 'main'
   let browse: view.BrowseState = { query: '', filter: 'all' }
   let prefs = loadPrefs()
+  applyTheme(prefs.theme)
   let lastPosition = ''
   let positionChangedAt = 0
   // A second tap that lands on the card that just replaced the one you tapped is a double tap, not an answer.
@@ -90,7 +105,7 @@ const program = Effect.gen(function* () {
     app.dataset.screen = screen
     app.innerHTML =
       screen === 'browse' ? view.browse(state, catalog, browse, prefs)
-      : s === null ? view.home(state, catalog)
+      : s === null ? view.home(state, catalog, prefs)
       : s.result !== null ? view.result(s, catalog, prefs)
       : view.session(state, s, catalog, prefs)
     $('confirm').innerHTML = ''
@@ -146,6 +161,13 @@ const program = Effect.gen(function* () {
     browse: () => { screen = 'browse'; render() },
     filter: arg => { browse = { ...browse, filter: arg as Status | 'all' }; render() },
     toggleEn: () => { prefs = { ...prefs, en: !prefs.en }; savePrefs(prefs); render() },
+    setTheme: arg => {
+      if (arg !== 'system' && arg !== 'light' && arg !== 'dark') return
+      prefs = { ...prefs, theme: arg }
+      savePrefs(prefs)
+      applyTheme(arg)
+      render()
+    },
     exportBackup: () => {
       const day = new Date().toISOString().slice(0, 10)
       const file = new File([exportBackup(state)], `lid-fortschritt-${day}.json`, { type: 'application/json' })

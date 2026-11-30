@@ -6,6 +6,13 @@
 <meta name="theme-color" content="#fcf9f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131312" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
+<script>
+  // Apply the saved appearance (Hell/Dunkel) before the first paint, so there is no flash.
+  try {
+    var t = JSON.parse(localStorage.getItem('lid.ui') || '{}').theme
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+  } catch (e) {}
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="LiD Trainer">
