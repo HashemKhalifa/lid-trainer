@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { Effect } from 'effect'
 import { describe, expect, it } from '@effect/vitest'
-import { decodeCatalog } from './catalog'
+import { decodeCatalog, decodeTranslations } from './catalog'
 import { STATES } from './model'
 
-const raw = () => JSON.parse(readFileSync(new URL('../../public/data/questions.json', import.meta.url), 'utf8'))
+const read = (file: string) => JSON.parse(readFileSync(new URL(`../../public/data/${file}`, import.meta.url), 'utf8'))
+const raw = () => read('questions.json')
 
 describe('official catalogue', () => {
   it.effect('has 300 general questions and 10 per Bundesland', () =>
@@ -31,5 +32,13 @@ describe('official catalogue', () => {
       const bad = { version: 'x', questions: [{ id: 'g', n: 1, state: null, q: '?', a: ['a', 'b', 'c', 'd'], s: 4, img: [] }] }
       const result = yield* Effect.exit(decodeCatalog(bad))
       expect(result._tag).toBe('Failure')
+    }))
+
+  it.effect('every question has an English translation with four answers', () =>
+    Effect.gen(function* () {
+      const { questions } = yield* decodeCatalog(raw())
+      const en = yield* decodeTranslations(read('en.json'))
+      expect(questions.filter(q => !en[q.id])).toEqual([])
+      expect(Object.keys(en)).toHaveLength(questions.length)
     }))
 })

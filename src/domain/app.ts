@@ -10,6 +10,7 @@ export type Action =
   | { readonly type: 'finish'; readonly now: number }
   | { readonly type: 'tick'; readonly now: number }
   | { readonly type: 'leave' }
+  | { readonly type: 'restore'; readonly state: AppState }
 
 export const initialState: AppState = { state: 'BY', progress: {}, exams: [], read: {}, session: null }
 
@@ -46,6 +47,7 @@ export const update = (byId: ReadonlyMap<string, Question>) => {
   return (state: AppState, action: Action): AppState => {
     if (action.type === 'setState') return { ...state, state: action.state }
     if (action.type === 'leave') return { ...state, session: null }
+    if (action.type === 'restore') return { ...action.state, session: null }
     if (action.type === 'start') {
       if (action.ids.length === 0) return state
       const deadline = action.mode === 'exam' ? action.now + EXAM.minutes * 60_000 : null

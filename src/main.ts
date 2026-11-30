@@ -1,11 +1,11 @@
 import './style.css'
 import { Effect, Schema } from 'effect'
 import { type Action, update } from './domain/app'
-import { decodeCatalog } from './domain/catalog'
+import { decodeCatalog, decodeTranslations } from './domain/catalog'
 import type { AppState, Choice, Session } from './domain/model'
 import { StateCode } from './domain/model'
 import { PRACTICE_SIZE, type Status, composeExam, learnQueue, poolFor, smartPick, statusOf } from './domain/rules'
-import { Store, storageLayer } from './services/Store'
+import { Store, deviceLayer, exportBackup, importBackup } from './services/Store'
 import * as view from './ui/view'
 
 const isStateCode = Schema.is(StateCode)
@@ -14,9 +14,32 @@ const PREFETCH_CONCURRENCY = 4
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
 
-const loadCatalog = Effect.tryPromise(() => fetch('data/questions.json').then(r => r.json())).pipe(
-  Effect.flatMap(decodeCatalog),
-  Effect.map(({ questions }): view.Catalog => ({ questions, byId: new Map(questions.map(q => [q.id, q])) })),
+// Display preferences live under their own key, apart from study progress.
+const PREFS_KEY = 'lid.ui'
+const loadPrefs = (): view.Prefs => {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')
+    return { en: typeof raw === 'object' && raw !== null && 'en' in raw && raw.en === true }
+  } catch {
+    return { en: false }
+  }
+}
+const savePrefs = (prefs: view.Prefs) => {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)) } catch { /* private mode: keep it for this visit */ }
+}
+
+const getJson = (url: string) => Effect.tryPromise(() => fetch(url).then(r => r.json() as Promise<unknown>))
+
+// Questions and translations load in parallel. Translations are optional: the app works without them.
+const loadCatalog = Effect.all([
+  getJson('data/questions.json').pipe(Effect.flatMap(decodeCatalog)),
+  getJson('data/en.json').pipe(Effect.flatMap(decodeTranslations), Effect.orElseSucceed(() => ({}))),
+], { concurrency: 'unbounded' }).pipe(
+  Effect.map(([{ questions }, en]): view.Catalog => ({
+    questions,
+    byId: new Map(questions.map(q => [q.id, q])),
+    en: new Map(Object.entries(en)),
+  })),
 )
 
 // Decoded images stay in the browser cache; each URL is fetched once.
@@ -48,6 +71,7 @@ const program = Effect.gen(function* () {
 
   let screen: 'main' | 'browse' = 'main'
   let browse: view.BrowseState = { query: '', filter: 'all' }
+  let prefs = loadPrefs()
   let lastPosition = ''
   let positionChangedAt = 0
   // A second tap that lands on the card that just replaced the one you tapped is a double tap, not an answer.
@@ -58,14 +82,22 @@ const program = Effect.gen(function* () {
 
   const render = () => {
     const s = state.session
-    $('app').innerHTML =
-      screen === 'browse' ? view.browse(state, catalog, browse)
-      : s === null ? view.home(state, catalog)
-      : s.result !== null ? view.result(s, catalog)
-      : view.session(state, s, catalog)
-    $('confirm').innerHTML = ''
     const position = `${screen}:${s?.ids[0] ?? ''}:${s?.index ?? ''}:${s?.result !== null}`
-    if (position !== lastPosition) {
+    const moved = position !== lastPosition
+    const app = $('app')
+    // Only a new screen or card eases in; re-rendering the same card (an answer, a toggle) stays still.
+    app.classList.toggle('enter', moved)
+    app.dataset.screen = screen
+    app.innerHTML =
+      screen === 'browse' ? view.browse(state, catalog, browse, prefs)
+      : s === null ? view.home(state, catalog)
+      : s.result !== null ? view.result(s, catalog, prefs)
+      : view.session(state, s, catalog, prefs)
+    $('confirm').innerHTML = ''
+    // The crawlable "Über diese App" text belongs to the home screen only.
+    const about = document.getElementById('about')
+    if (about) about.hidden = !(screen === 'main' && s === null)
+    if (moved) {
       scrollTo(0, 0)
       positionChangedAt = performance.now()
     }
@@ -113,6 +145,39 @@ const program = Effect.gen(function* () {
     leaveNow: () => dispatch({ type: 'leave' }),
     browse: () => { screen = 'browse'; render() },
     filter: arg => { browse = { ...browse, filter: arg as Status | 'all' }; render() },
+    toggleEn: () => { prefs = { ...prefs, en: !prefs.en }; savePrefs(prefs); render() },
+    exportBackup: () => {
+      const day = new Date().toISOString().slice(0, 10)
+      const file = new File([exportBackup(state)], `lid-fortschritt-${day}.json`, { type: 'application/json' })
+      // iOS: the share sheet offers "In Dateien sichern" (iCloud Drive). Elsewhere: a normal download.
+      if (navigator.canShare?.({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(() => {})
+        return
+      }
+      const url = URL.createObjectURL(file)
+      const link = Object.assign(document.createElement('a'), { href: url, download: file.name })
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    },
+    importBackup: () => {
+      const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' })
+      input.addEventListener('change', () => {
+        const file = input.files?.[0]
+        if (!file) return
+        Effect.runPromise(Effect.promise(() => file.text()).pipe(
+          Effect.flatMap(importBackup),
+          Effect.match({
+            onFailure: () => confirm(view.notice('Diese Datei ist keine LiD-Sicherung. Dein Fortschritt ist unverändert.')),
+            onSuccess: restored => {
+              screen = 'main'
+              dispatch({ type: 'restore', state: restored })
+              confirm(view.notice('Fortschritt wiederhergestellt.'))
+            },
+          }),
+        ))
+      })
+      input.click()
+    },
   }
 
   document.addEventListener('click', e => {
@@ -146,7 +211,7 @@ const program = Effect.gen(function* () {
     const el = e.target as HTMLInputElement
     if (el.dataset.input !== 'search') return
     browse = { ...browse, query: el.value }
-    $('list').innerHTML = view.browseList(state, catalog, browse)
+    $('list').innerHTML = view.browseList(state, catalog, browse, prefs)
   })
 
   document.addEventListener('keydown', e => {
@@ -164,7 +229,7 @@ const program = Effect.gen(function* () {
     const clock = document.getElementById('clock')
     if (!clock || !s?.deadline) return
     const left = Math.max(0, s.deadline - Date.now())
-    clock.textContent = `⏱ ${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`
+    clock.textContent = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`
     clock.classList.toggle('urgent', left < 5 * 60000)
   }
 
@@ -185,7 +250,7 @@ const program = Effect.gen(function* () {
   catchUp()
 })
 
-Effect.runPromise(program.pipe(Effect.provide(storageLayer(localStorage)))).catch(error => {
+Effect.runPromise(program.pipe(Effect.provide(deviceLayer({ legacy: localStorage })))).catch(error => {
   $('app').innerHTML = `<p class="center">Fragen konnten nicht geladen werden. Bitte neu laden.</p>`
   console.error(error)
 })

@@ -24,6 +24,15 @@ export const Question = Schema.Struct({
 })
 export type Question = typeof Question.Type
 
+/** English study aid for one question: our own translation, not part of the official catalogue. */
+export const Translation = Schema.Struct({
+  q: Schema.String,
+  a: Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String]),
+})
+export type Translation = typeof Translation.Type
+export const Translations = Schema.Record(Schema.String, Translation)
+export type Translations = typeof Translations.Type
+
 export const Catalog = Schema.Struct({ version: Schema.String, questions: Schema.Array(Question) })
 export type Catalog = typeof Catalog.Type
 

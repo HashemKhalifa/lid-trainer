@@ -5,7 +5,7 @@ const CACHE = 'lid-v4';
 // Static files never differ by request headers, so ignore Vary (vite preview sends Vary: Origin and
 // Vite's crossorigin bundle requests carry an Origin header the precache requests did not).
 const MATCH = { ignoreSearch: true, ignoreVary: true };
-const SHELL = ['./', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'data/questions.json'];
+const SHELL = ['./', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'data/questions.json', 'data/en.json'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

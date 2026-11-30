@@ -1,15 +1,23 @@
-import type { AppState, Choice, Question, Session } from '../domain/model'
+import type { AppState, Choice, Question, Session, Translation } from '../domain/model'
 import { STATES } from '../domain/model'
 import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type Status, poolFor, statusOf, verdict } from '../domain/rules'
 
 export interface Catalog {
   readonly questions: ReadonlyArray<Question>
   readonly byId: ReadonlyMap<string, Question>
+  /** English translations by question id. Missing entries simply show no translation. */
+  readonly en: ReadonlyMap<string, Translation>
 }
 
 export interface BrowseState {
   readonly query: string
   readonly filter: 'all' | Status
+}
+
+/** Per-device display preferences. Kept out of AppState: they say nothing about what you know. */
+export interface Prefs {
+  /** Show the English study translation under the German text. */
+  readonly en: boolean
 }
 
 const STATUS_LABEL: Record<Status, string> = { new: 'Neu', weak: 'Falsch', learning: 'Lernend', mastered: 'Sicher' }
@@ -21,6 +29,20 @@ const label = (q: Question) => (q.state ? `${q.state} ${q.n}` : `Nr. ${q.n}`)
 const act = (action: string, arg?: string | number) =>
   `data-action="${action}"${arg === undefined ? '' : ` data-arg="${arg}"`}`
 
+// Line icons drawn like the ink strokes around them. Plain SVG, so no glyph ever turns into an emoji.
+const ICONS = {
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  cross: 'M7 7l10 10M17 7L7 17',
+  close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+  back: 'M19 12H5.5M11 6l-6 6 6 6',
+  forward: 'M5 12h13.5M13 6l6 6-6 6',
+  retry: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M6 3.5v3.7h3.7',
+  list: 'M5 7h14M5 12h14M5 17h9',
+} as const
+const icon = (name: keyof typeof ICONS) =>
+  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 const hasPictureAnswers = (q: Question) => q.img.length === 4
 
 const imagesHtml = (q: Question) =>
@@ -28,30 +50,63 @@ const imagesHtml = (q: Question) =>
 
 type AnswerMode = { readonly kind: 'pick'; readonly chosen: Choice | null } | { readonly kind: 'reveal'; readonly chosen: Choice | null }
 
-const answersHtml = (q: Question, mode: AnswerMode) => {
+const enText = (text: string) => `<small class="en" lang="en">${esc(text)}</small>`
+
+const answersHtml = (q: Question, mode: AnswerMode, en: Translation | undefined) => {
   const pictures = hasPictureAnswers(q)
   return `<div class="answers ${pictures ? 'pictures' : ''}">${q.a.map((text, i) => {
     const reveal = mode.kind === 'reveal'
-    const cls = [
-      reveal && i === q.s ? 'right' : '',
-      reveal && i === mode.chosen && i !== q.s ? 'wrong' : '',
-      !reveal && i === mode.chosen ? 'chosen' : '',
-    ].join(' ')
+    const right = reveal && i === q.s
+    const wrong = reveal && i === mode.chosen && i !== q.s
+    const cls = [right ? 'right' : '', wrong ? 'wrong' : '', !reveal && i === mode.chosen ? 'chosen' : ''].join(' ')
     const img = pictures ? `<img src="${q.img[i]}" alt="${esc(text)}" decoding="async">` : ''
-    const body = `<b>${'ABCD'[i]}</b>${img}<span>${esc(text)}</span>`
+    // The mark repeats what the colour says, so right and wrong never depend on colour alone.
+    const mark = right ? `<em class="mark" aria-label="richtig">${icon('check')}</em>` : wrong ? `<em class="mark" aria-label="falsch">${icon('cross')}</em>` : ''
+    const body = `<b>${'ABCD'[i]}</b>${img}<span>${esc(text)}${en ? enText(en.a[i] ?? '') : ''}</span>${mark}`
     return reveal
       ? `<div class="answer ${cls}">${body}</div>`
       : `<button class="answer ${cls}" ${act('choose', i)}>${body}</button>`
   }).join('')}</div>`
 }
 
-const card = (q: Question, meta: string, mode: AnswerMode, heading: 'h2' | 'h3' = 'h2') => `
+interface CardOptions {
+  readonly heading?: 'h2' | 'h3'
+  /** The translation, when the card may offer one (never in the exam). */
+  readonly en?: Translation | undefined
+  readonly prefs: Prefs
+  /** Show the EN switch on the card itself (the catalog has one switch for the whole list instead). */
+  readonly toggle?: boolean
+}
+
+const enToggle = (on: boolean) =>
+  `<button class="en-toggle ${on ? 'on' : ''}" ${act('toggleEn')} aria-pressed="${on}" aria-label="Englische Übersetzung zeigen">EN</button>`
+
+const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
+  const heading = o.heading ?? 'h2'
+  const en = o.en && o.prefs.en ? o.en : undefined
+  return `
   <article class="card question">
-    <p class="muted small">${meta}</p>
-    <${heading}>${esc(q.q)}</${heading}>
+    <div class="meta"><p class="muted small">${meta}</p>${o.en && o.toggle !== false ? enToggle(o.prefs.en) : ''}</div>
+    <${heading} lang="de">${esc(q.q)}</${heading}>
+    ${en ? `<p class="en q-en" lang="en">${esc(en.q)}</p>` : ''}
     ${imagesHtml(q)}
-    ${answersHtml(q, mode)}
+    ${answersHtml(q, mode, en)}
   </article>`
+}
+
+/** An ensō-like ring: a quiet track and an ink stroke for the share done. */
+const ring = (value: number, total: number, caption: string, kind: string) => {
+  const r = 52
+  const c = 2 * Math.PI * r
+  const done = total ? (value / total) * c : 0
+  const stroke = value ? `<circle class="done" cx="60" cy="60" r="${r}" stroke-dasharray="${done.toFixed(1)} ${c.toFixed(1)}"/>` : ''
+  return `<figure class="ring ${kind}">
+      <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="${r}"/>${stroke}</svg>
+      <figcaption><span class="num"><b>${value}</b>/${total}</span><span class="cap">${caption}</span></figcaption>
+    </figure>`
+}
+
+const VERDICT_WORD = { citizenship: 'Einbürgerung', lid: 'bestanden', fail: 'nicht bestanden' } as const
 
 export const home = (state: AppState, catalog: Catalog) => {
   const pool = poolFor(catalog.questions, state.state)
@@ -59,85 +114,111 @@ export const home = (state: AppState, catalog: Catalog) => {
   for (const q of pool) counts[statusOf(state.progress[q.id])]++
   const read = pool.filter(q => q.id in state.read).length
   const bar = STATUS_ORDER.map(k => `<span class="seg ${k}" style="flex:${counts[k]}"></span>`).join('')
-  const legend = STATUS_ORDER.map(k => `<span><i class="dot ${k}"></i>${STATUS_LABEL[k]} ${counts[k]}</span>`).join('')
+  const legend = STATUS_ORDER.map(k => `<span><i class="dot ${k}"></i>${STATUS_LABEL[k]} <b>${counts[k]}</b></span>`).join('')
   const options = Object.entries(STATES)
     .map(([code, name]) => `<option value="${code}" ${state.state === code ? 'selected' : ''}>${name}</option>`).join('')
-  const exams = state.exams.slice(0, 5).map(e =>
-    `<li><span>${new Date(e.date).toLocaleDateString('de-DE')}</span><b class="${verdict(e.score)}">${e.score}/${e.total}</b></li>`).join('')
+  const exams = state.exams.slice(0, 5).map(e => {
+    const v = verdict(e.score)
+    return `<li><span>${new Date(e.date).toLocaleDateString('de-DE')}</span>
+      <span class="${v}"><small>${VERDICT_WORD[v]}</small><b>${e.score}/${e.total}</b></span></li>`
+  }).join('')
   const readAll = read === pool.length
 
+  const action = (name: string, mark: string, title: string, hint: string, primary = false, extra = '') =>
+    `<button class="${primary ? 'primary' : ''}" ${act(name)} ${extra}><i>${mark}</i><span class="t">${title}</span><small>${hint}</small></button>`
+
   return `
-    <header><h1>Leben in Deutschland</h1>
+    <header class="home-head"><i class="flag" aria-hidden="true"></i><h1>Leben in Deutschland</h1>
       <p class="muted">${pool.length} Fragen für ${state.state ? STATES[state.state] : 'dein Bundesland'}</p></header>
-    <section class="card">
+    <section class="card overview">
+      <div class="rings">${ring(read, pool.length, 'Gelesen', 'read')}${ring(counts.mastered, pool.length, 'Sicher', 'mastered')}</div>
+      <div class="bar" role="img" aria-label="Lernstand">${bar}</div>
+      <div class="legend">${legend}</div>
+      <p class="muted small hint">„Sicher“ heißt ${MASTERED_STREAK}× in Folge richtig.</p>
       <label class="field"><span>Bundesland</span>
         <select data-change="setState"><option value="">Bitte wählen …</option>${options}</select></label>
-      <div class="progress-line"><span>Gelesen</span><b>${read}/${pool.length}</b></div>
-      <div class="bar"><span class="seg read" style="flex:${read}"></span><span class="seg new" style="flex:${pool.length - read}"></span></div>
-      <div class="progress-line"><span>Gekonnt</span><b>${counts.mastered}/${pool.length}</b></div>
-      <div class="bar">${bar}</div>
-      <div class="legend">${legend}</div>
-      <p class="muted small">„Sicher“ heißt ${MASTERED_STREAK}× in Folge richtig.</p>
     </section>
     <section class="actions">
-      <button class="${readAll ? '' : 'primary'}" ${act('startLearn')}>
-        <i>1</i>Lernen<small>${readAll ? 'Alles gelesen · nochmal von vorn' : `Fragen mit Lösung lesen · weiter bei ${read + 1}`}</small></button>
-      <button class="${readAll ? 'primary' : ''}" ${act('startPractice')}>
-        <i>2</i>Üben<small>${PRACTICE_SIZE} Fragen · falsche & neue zuerst</small></button>
-      ${counts.weak ? `<button ${act('startWeak')}><i>↺</i>Fehler wiederholen<small>${counts.weak} zuletzt falsch beantwortet</small></button>` : ''}
-      <button ${act('startExam')} ${state.state ? '' : 'disabled'}>
-        <i>3</i>Prüfung simulieren<small>${state.state ? `${EXAM.general + EXAM.state} Fragen · ${EXAM.minutes} Min · ab ${EXAM.passLiD} bestanden` : 'Erst Bundesland wählen'}</small></button>
-      <button ${act('browse')}><i>☰</i>Katalog<small>Alle Fragen mit Lösung durchsuchen</small></button>
+      ${action('startLearn', '1', 'Lernen', readAll ? 'Alles gelesen · nochmal von vorn' : `Fragen mit Lösung lesen · weiter bei&nbsp;${read + 1}`, !readAll)}
+      ${action('startPractice', '2', 'Üben', `${PRACTICE_SIZE} Fragen · falsche & neue zuerst`, readAll)}
+      ${counts.weak ? action('startWeak', icon('retry'), 'Fehler wiederholen', `${counts.weak} zuletzt falsch beantwortet`) : ''}
+      ${action('startExam', '3', 'Prüfung simulieren',
+        state.state ? `${EXAM.general + EXAM.state} Fragen · ${EXAM.minutes} Min · ab ${EXAM.passLiD} bestanden` : 'Erst Bundesland wählen',
+        false, state.state ? '' : 'disabled')}
+      ${action('browse', icon('list'), 'Katalog', 'Alle Fragen mit Lösung durchsuchen')}
     </section>
     ${exams ? `<section class="card"><h2>Letzte Prüfungen</h2><ul class="history">${exams}</ul></section>` : ''}
-    <footer class="muted small">Offizieller BAMF-Fragenkatalog. Bestanden ab ${EXAM.passLiD}/33, Einbürgerung ab ${EXAM.passCitizenship}/33.</footer>`
+    <section class="card backup">
+      <h2>Fortschritt sichern</h2>
+      <p class="muted small">Dein Lernstand ist auf diesem Gerät gespeichert. Sichere ihn ab und zu als Datei, zum Beispiel in iCloud Drive. Dann bleibt er erhalten, auch wenn du die App löschst oder das Handy wechselst.</p>
+      <div class="row"><button ${act('exportBackup')}>Sichern</button><button ${act('importBackup')}>Wiederherstellen</button></div>
+    </section>
+    <footer class="muted small">Offizieller BAMF-Fragenkatalog.<br>Bestanden ab ${EXAM.passLiD}/33, Einbürgerung ab ${EXAM.passCitizenship}/33.</footer>`
 }
 
-const topbar = (left: string, middle: string, right = '') =>
-  `<div class="topbar"><button class="link" ${act('leave')} aria-label="Schließen">${left}</button><span>${middle}</span><span>${right}</span></div>`
+/** Sticky top bar with a hairline that fills as you go. `done` is a share from 0 to 1. */
+const topbar = (title: string, right: string, done: number) =>
+  `<div class="topbar"><button class="link" ${act('leave')} aria-label="Schließen">${icon('close')}</button>
+    <span class="title">${title}</span><span class="right">${right}</span>
+    <i class="line" style="--done:${Math.min(1, Math.max(0, done)).toFixed(4)}"></i></div>`
 
-export const session = (state: AppState, s: Session, catalog: Catalog) => {
+export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Prefs) => {
   const id = s.ids[s.index]
   const q = id === undefined ? undefined : catalog.byId.get(id)
   if (q === undefined) return ''
   const chosen = s.picks[s.index] ?? null
   const last = s.index === s.ids.length - 1
-  const position = `${s.index + 1}/${s.ids.length}`
+  const en = catalog.en.get(q.id)
 
   if (s.mode === 'learn') {
-    return `${topbar('✕', 'Lernen', position)}
-      ${card(q, label(q), { kind: 'reveal', chosen: null })}
-      <button class="primary wide" ${act('next')}>${last ? 'Fertig' : 'Weiter'} →</button>
-      <p class="muted small center">Tipp: Lies Frage und Lösung laut. Fortschritt wird gespeichert.</p>`
+    // Place the card in the official order (general first, then the state's), so "5 / 310" matches "Nr. 5".
+    const pool = poolFor(catalog.questions, state.state)
+    const total = pool.length
+    const at = q.state === null ? q.n : pool.filter(p => p.state === null).length + q.n
+    return `${topbar('Lernen', `${at} / ${total}`, at / total)}
+      ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs })}
+      <p class="muted small center tip">Lies Frage und Lösung einmal laut. Der Fortschritt wird gespeichert.</p>
+      <div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Fertig' : 'Weiter'}</button></div>`
   }
 
   if (s.mode === 'practice') {
     const correct = s.ids.filter((qid, i) => s.picks[i] != null && s.picks[i] === catalog.byId.get(qid)?.s).length
     const before = chosen === null && state.progress[q.id] ? ` · ${STATUS_LABEL[statusOf(state.progress[q.id])]}` : ''
-    const meta = `${label(q)}${before}`
-    return `${topbar('✕', position, `✓ ${correct}`)}
-      ${card(q, meta, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen })}
-      ${chosen === null ? '' : `<button class="primary wide" ${act('next')}>${last ? 'Ergebnis' : 'Weiter'} →</button>`}`
+    const answered = chosen === null ? s.index : s.index + 1
+    return `${topbar('Üben', `<span class="tally" aria-label="${correct} richtig">${icon('check')}${correct}</span>${s.index + 1} / ${s.ids.length}`, answered / s.ids.length)}
+      ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs })}
+      ${chosen === null ? '' : `<div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Ergebnis' : 'Weiter'}</button></div>`}`
   }
 
+  // The exam stays German only, like the real test.
   const answered = s.picks.filter(p => p !== null).length
   const grid = s.ids.map((_, i) =>
     `<button class="${i === s.index ? 'here' : ''} ${s.picks[i] != null ? 'done' : ''}" ${act('goto', i)}>${i + 1}</button>`).join('')
-  return `${topbar('✕', position, '<span id="clock"></span>')}
+  return `${topbar('Prüfung', '<span id="clock"></span>', answered / s.ids.length)}
     <div class="grid">${grid}</div>
-    ${card(q, label(q), { kind: 'pick', chosen })}
-    <div class="row"><button ${act('goto', s.index - 1)} ${s.index ? '' : 'disabled'}>← Zurück</button>
-      <button ${act('goto', s.index + 1)} ${last ? 'disabled' : ''}>Weiter →</button></div>
-    <button class="primary wide" ${act('askSubmit')}>Abgeben (${answered}/${s.ids.length})</button>`
+    ${card(q, `Frage ${s.index + 1} von ${s.ids.length} · ${label(q)}`, { kind: 'pick', chosen }, { prefs })}
+    <div class="dock exam-dock">
+      <button class="step" ${act('goto', s.index - 1)} ${s.index ? '' : 'disabled'} aria-label="Zurück">${icon('back')}</button>
+      <button class="${answered === s.ids.length ? 'primary' : 'quiet'}" ${act('askSubmit')}>Abgeben · ${answered}/${s.ids.length}</button>
+      <button class="step" ${act('goto', s.index + 1)} ${last ? 'disabled' : ''} aria-label="Weiter">${icon('forward')}</button>
+    </div>`
 }
 
-export const result = (s: Session, catalog: Catalog) => {
+/** A kind word for after a practice round, by share correct. */
+const practiceNote = (score: number, total: number) => {
+  const share = total ? score / total : 0
+  return share >= 0.9 ? 'Sehr gut. Fast alles sitzt.'
+    : share >= 0.6 ? 'Gut gemacht. Schau dir die Fehler unten noch einmal in Ruhe an.'
+    : 'Jede Runde zählt. Deine Fehler kommen beim nächsten Üben zuerst.'
+}
+
+export const result = (s: Session, catalog: Catalog, prefs: Prefs) => {
   const r = s.result
   if (r === null) return ''
   if (s.mode === 'learn') {
-    return `<header class="center"><p class="score">✓</p><p class="verdict">${s.ids.length} Fragen gelesen.</p></header>
-      <section class="actions"><button class="primary" ${act('startPractice')}><i>2</i>Jetzt üben<small>Teste, was hängen geblieben ist</small></button>
-      <button ${act('leave')}>Zur Übersicht</button></section>`
+    return `<header class="center result-head"><p class="score seal-mark">${icon('check')}</p><p class="verdict">${plural(s.ids.length, 'Frage', 'Fragen')} gelesen.</p></header>
+      <section class="actions"><button class="primary" ${act('startPractice')}><i>2</i><span class="t">Jetzt üben</span><small>Teste, was hängen geblieben ist</small></button>
+      <button ${act('leave')}><span class="t">Zur Übersicht</span></button></section>`
   }
   const wrong = s.ids.flatMap((id, i) => {
     const q = catalog.byId.get(id)
@@ -145,19 +226,20 @@ export const result = (s: Session, catalog: Catalog) => {
     return q && pick !== q.s ? [{ q, pick }] : []
   })
   const v = verdict(r.score)
-  const verdictText = s.mode !== 'exam' ? ''
-    : v === 'citizenship' ? '<p class="verdict citizenship">Bestanden. Reicht auch für die Einbürgerung 🎉</p>'
-    : v === 'lid' ? `<p class="verdict lid">Bestanden (LiD). Für die Einbürgerung brauchst du ${EXAM.passCitizenship}.</p>`
-    : `<p class="verdict fail">Nicht bestanden. Du brauchst mindestens ${EXAM.passLiD}.</p>`
+  const verdictHtml = s.mode !== 'exam' ? `<p class="muted note">${practiceNote(r.score, r.total)}</p>`
+    : v === 'citizenship' ? '<div class="verdict citizenship"><span class="seal">Bestanden</span><p>Reicht auch für die Einbürgerung.</p></div>'
+    : v === 'lid' ? `<div class="verdict lid"><span class="seal">Bestanden</span><p>Für die Einbürgerung brauchst du ${EXAM.passCitizenship}.</p></div>`
+    : `<div class="verdict fail"><span class="seal">Noch nicht</span><p>Du brauchst mindestens ${EXAM.passLiD}. Die Fehler unten zeigen, was noch fehlt.</p></div>`
   const review = wrong.map(({ q, pick }) =>
-    card(q, `${label(q)}${pick === null ? ' · nicht beantwortet' : ''}`, { kind: 'reveal', chosen: pick }, 'h3')).join('')
+    card(q, `${label(q)}${pick === null ? ' · nicht beantwortet' : ''}`, { kind: 'reveal', chosen: pick },
+      { heading: 'h3', en: catalog.en.get(q.id), prefs })).join('')
   return `
-    <header class="center"><p class="score">${r.score}<span>/${r.total}</span></p>${verdictText}</header>
+    <header class="center result-head"><p class="score">${r.score}<span>/${r.total}</span></p>${verdictHtml}</header>
     <section class="actions">
-      ${wrong.length ? `<button class="primary" ${act('retryWrong')}><i>↺</i>Fehler nochmal üben<small>${wrong.length} Fragen</small></button>` : ''}
-      <button ${act('leave')}>Zur Übersicht</button>
+      ${wrong.length ? `<button class="primary" ${act('retryWrong')}><i>${icon('retry')}</i><span class="t">Fehler nochmal üben</span><small>${plural(wrong.length, 'Frage', 'Fragen')}</small></button>` : ''}
+      <button ${act('leave')}><span class="t">Zur Übersicht</span></button>
     </section>
-    ${wrong.length ? `<h2>Fehler (${wrong.length})</h2>${review}` : '<p class="center">Alles richtig! 💪</p>'}`
+    ${wrong.length ? `<h2 class="section-title">Fehler <span class="muted">${wrong.length}</span></h2>${review}` : '<p class="center muted note">Alles richtig.</p>'}`
 }
 
 const BROWSE_LIMIT = 100
@@ -171,29 +253,34 @@ const filterBrowse = (state: AppState, catalog: Catalog, b: BrowseState) => {
 }
 
 /** Only the result list, so typing in the search box never replaces the input (keeps the iOS keyboard open). */
-export const browseList = (state: AppState, catalog: Catalog, b: BrowseState) => {
+export const browseList = (state: AppState, catalog: Catalog, b: BrowseState, prefs: Prefs) => {
   const list = filterBrowse(state, catalog, b)
   const shown = list.slice(0, BROWSE_LIMIT)
-  return `<p class="muted small">${list.length} Fragen</p>
-    ${shown.map(q => card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, 'h3')).join('')}
+  return `<p class="muted small count">${plural(list.length, 'Frage', 'Fragen')}</p>
+    ${shown.map(q => card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null },
+      { heading: 'h3', en: catalog.en.get(q.id), prefs, toggle: false })).join('')}
     ${list.length > shown.length ? `<p class="muted center">… ${list.length - shown.length} weitere. Suche eingrenzen.</p>` : ''}`
 }
 
-export const browse = (state: AppState, catalog: Catalog, b: BrowseState) => {
+export const browse = (state: AppState, catalog: Catalog, b: BrowseState, prefs: Prefs) => {
   const filters = (['all', 'weak', 'new', 'learning', 'mastered'] as const).map(f =>
     `<button class="${b.filter === f ? 'on' : ''}" ${act('filter', f)}>${f === 'all' ? 'Alle' : STATUS_LABEL[f]}</button>`).join('')
   return `
-    ${topbar('←', 'Katalog')}
+    <div class="topbar"><button class="link" ${act('leave')} aria-label="Zurück">${icon('back')}</button>
+      <span class="title">Katalog</span><span class="right">${catalog.en.size ? enToggle(prefs.en) : ''}</span></div>
     <input id="search" type="search" placeholder="Suchen oder Nummer …" value="${esc(b.query)}" data-input="search" autocomplete="off">
     <div class="chips">${filters}</div>
-    <div id="list">${browseList(state, catalog, b)}</div>`
+    <div id="list">${browseList(state, catalog, b, prefs)}</div>`
 }
 
 export const confirmSubmit = (s: Session) => {
   const open = s.picks.filter(p => p === null).length
-  return `<div class="card confirm"><p>${open ? `${open} Fragen sind noch offen. Trotzdem abgeben?` : 'Prüfung abgeben?'}</p>
+  return `<div class="card confirm" role="dialog" aria-modal="true"><p>${open ? `${open} Fragen sind noch offen. Trotzdem abgeben?` : 'Prüfung abgeben?'}</p>
     <div class="row"><button ${act('closeConfirm')}>Abbrechen</button><button class="primary" ${act('submit')}>Abgeben</button></div></div>`
 }
 
-export const confirmLeave = () => `<div class="card confirm"><p>Prüfung abbrechen? Die Antworten gehen verloren.</p>
+export const notice = (text: string) => `<div class="card confirm" role="status"><p>${esc(text)}</p>
+  <div class="row"><button class="primary" ${act('closeConfirm')}>OK</button></div></div>`
+
+export const confirmLeave = () => `<div class="card confirm" role="dialog" aria-modal="true"><p>Prüfung abbrechen? Die Antworten gehen verloren.</p>
   <div class="row"><button ${act('closeConfirm')}>Weiter schreiben</button><button class="primary" ${act('leaveNow')}>Abbrechen</button></div></div>`

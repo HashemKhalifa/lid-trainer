@@ -132,3 +132,11 @@ describe('exam progress', () => {
     expect(s.session?.result).toEqual({ score: 0, total: 3 })
   })
 })
+
+describe('restore from backup', () => {
+  it('replaces all progress with the backup and drops any running session', () => {
+    const backup = { ...initialState, state: 'BE' as const, read: { q1: 5 }, progress: { q2: { c: 3, w: 0, st: 3, t: 9 } } }
+    const s = run([{ type: 'start', mode: 'practice', ids: ['q1'], now: 0 }, { type: 'restore', state: backup }])
+    expect(s).toEqual({ ...backup, session: null })
+  })
+})
