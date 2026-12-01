@@ -225,10 +225,13 @@ select {
 /* A 40px tap target on touch without moving the meta row (same trick as .en-toggle and .mark-toggle). */
 .question .meta a.qlink::before { content: ""; position: absolute; inset: -2px -8px; }
 .question .meta a.qlink:hover { color: var(--ink); text-decoration-color: currentColor; }
-.question h2, .question h3 { font-weight: 500; line-height: 1.38; margin: 0 0 18px; overflow-wrap: break-word; }
-.question h2 { font-size: 1.36rem; }
+.question h1, .question h2, .question h3 { font-weight: 500; line-height: 1.38; margin: 0 0 18px; overflow-wrap: break-word; }
+/* On a question's own page (/frage/21) the question is the h1, drawn like the h2 of a session card. */
+.question h1, .question h2 { font-size: 1.36rem; letter-spacing: -.01em; }
 .question h3 { font-size: 1.16rem; }
 .q-en { margin: -8px 0 18px; }
+/* A photo credit (© …), printed under the question rather than inside its heading. */
+.credit { font-size: .8em; margin: -12px 0 14px; }
 .en { display: block; color: var(--muted); font-size: .86em; font-style: italic; line-height: 1.4; margin-top: 3px; }
 .q-en.en { font-size: .95rem; padding-left: 12px; border-left: 2px solid var(--line-strong); }
 
@@ -243,7 +246,11 @@ select {
   display: block; max-width: 100%; max-height: 320px; margin: 0 auto 18px; border-radius: 10px;
   cursor: zoom-in; background: var(--paper-img); border: 1px solid var(--line);
 }
-.answers { display: grid; gap: 10px; }
+/* With its size known (width/height attributes), the box is right before the image loads: as wide as fits, at most
+   320px high, never wider than the picture itself. */
+.qimg[width] { width: min(100%, var(--w), calc(320px * var(--ar))); height: auto; max-height: none; }
+/* minmax(0, 1fr): a long German compound wraps inside the card instead of widening the column past the screen. */
+.answers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .answer {
   position: relative; display: flex; gap: 14px; align-items: flex-start; text-align: left; width: 100%;
   border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px; background: var(--surface);
@@ -265,11 +272,11 @@ select {
 .answer.wrong b { background: var(--wrong); border-color: var(--wrong); color: var(--raised); }
 .answer.wrong .mark { color: var(--wrong); }
 .answer.wrong span { color: var(--muted); }
-.answers.pictures { grid-template-columns: 1fr 1fr; }
+.answers.pictures { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .answers.pictures .answer { flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 12px; }
 .answers.pictures .answer b { margin-top: 0; align-self: flex-start; }
 .answers.pictures .answer .mark { position: absolute; top: 12px; right: 14px; }
-.answers.pictures img { width: 100%; max-height: 150px; object-fit: contain; background: var(--paper-img); border-radius: 8px; }
+.answers.pictures img { width: 100%; height: auto; max-height: 150px; object-fit: contain; background: var(--paper-img); border-radius: 8px; }
 div.answer img { cursor: zoom-in; }
 
 /* ---------- result ---------- */
@@ -338,7 +345,7 @@ input[type=search]::placeholder { color: var(--faint); }
   .field { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
   .legend { display: grid; grid-template-columns: 1fr 1fr; }
   .actions button { padding-left: 14px; padding-right: 14px; column-gap: 12px; }
-  .question h2 { font-size: 1.28rem; }
+  .question h1, .question h2 { font-size: 1.28rem; }
 }
 
 /* ---------- motion: short, and only when something new arrives ---------- */
@@ -358,12 +365,14 @@ input[type=search]::placeholder { color: var(--faint); }
 .backup h2 { font-family: var(--serif); font-weight: 600; font-size: 1.1rem; margin: 0 0 6px; }
 .backup p { margin: 0 0 14px; line-height: 1.55; }
 
-/* "Über diese App": plain text for search engines and first-time visitors, home screen only. */
+/* "Über diese App": plain text for search engines and first-time visitors, home screen only. Its heading is the
+   served home page's one h1 (the app's own title is drawn by script). */
 #about { max-width: 640px; margin: 0 auto; padding: 4px calc(var(--gutter) + 2px) calc(env(safe-area-inset-bottom) + 40px); color: var(--muted); font-size: .92rem; line-height: 1.65; }
-#about h2 { font-family: var(--serif); font-weight: 600; font-size: 1.15rem; color: var(--ink); margin: 0 0 10px; padding-top: 22px; border-top: 1px solid var(--line); }
+#about h1, #about h2 { font-family: var(--serif); font-weight: 600; font-size: 1.15rem; color: var(--ink); margin: 0 0 10px; padding-top: 22px; border-top: 1px solid var(--line); }
 #about h3 { font-size: .95rem; color: var(--ink); margin: 18px 0 4px; }
 #about p { margin: 0 0 10px; }
 #about a { color: var(--accent); }
+#about .links { margin: 0 0 10px; }
 
 /* Appearance switch, top right of home: Automatisch / Hell / Dunkel as icons. */
 .home-top { display: flex; align-items: center; justify-content: space-between; margin: -6px 0 10px; }
@@ -412,9 +421,10 @@ input[type=search]::placeholder { color: var(--faint); }
   .grid { margin-bottom: 10px; }
   .grid button { height: 32px; }
   .question { padding-block: 14px; }
-  .question h2 { font-size: 1.2rem; margin-bottom: 12px; }
-  .answers:not(.pictures) { grid-template-columns: 1fr 1fr; }
+  .question h1, .question h2 { font-size: 1.2rem; margin-bottom: 12px; }
+  .answers:not(.pictures) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .qimg { max-height: 200px; }
+  .qimg[width] { width: min(100%, var(--w), calc(200px * var(--ar))); max-height: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .grid button { height: 38px; }
@@ -438,7 +448,7 @@ kbd { font: 600 .72rem var(--sans); border: 1px solid var(--line-strong); border
 @media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
   main, #about { max-width: 680px; }
   body { font-size: 17px; }
-  .question h2 { font-size: 1.5rem; }
+  .question h1, .question h2 { font-size: 1.5rem; }
 }
 input[type=search]::-webkit-search-cancel-button {
   -webkit-appearance: none; appearance: none; width: 14px; height: 14px; cursor: pointer; background: currentColor; opacity: .45;
@@ -512,3 +522,45 @@ input[type=search]::-webkit-search-cancel-button {
 #list { touch-action: pan-y; }
 #list[data-from=next] { animation: from-next .2s var(--ease) both; }
 #list[data-from=prev] { animation: from-prev .2s var(--ease) both; }
+
+/* ---------- question pages (/frage/21) and the prerendered pages (/katalog, /bundesland/…, /thema/…) ---------- */
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; margin: -4px 2px 14px; padding: 0; font-size: .84rem; color: var(--muted); }
+.crumbs li + li::before { content: "›"; margin: 0 7px; color: var(--faint); }
+.crumbs a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.crumbs a:hover { color: var(--ink); }
+.explain h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.explain p { line-height: 1.6; }
+.explain .topic, .question .explain-text + .topic { margin-top: 12px; }
+.explain a, .page-head a, .links a, .hub p:not(.cta) a { color: var(--accent); text-underline-offset: 3px; }
+.question .explain-text { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.6; color: var(--muted); font-size: .95rem; }
+.q-nav { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 18px; }
+.q-nav a {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px; color: var(--ink); text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.q-nav a:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.related h2, .hub h2 { font-size: 1.12rem; margin: 26px 2px 10px; }
+.qlist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.qlist li { border-bottom: 1px solid var(--line); padding: 12px 2px; }
+.qlist a { display: block; color: var(--ink); text-decoration: none; line-height: 1.45; }
+.qlist a:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.qlist .n { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; margin-right: 4px; white-space: nowrap; }
+.qlist .ans { margin-top: 4px; color: var(--right); font-size: .92rem; line-height: 1.45; }
+.cta { margin: 24px 0 8px; }
+.page-head + .cta { margin-top: 0; }
+.cta button { width: 100%; }
+a.button {
+  display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 12px 16px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--raised); color: var(--ink); text-decoration: none; font-weight: 600; text-align: center;
+}
+a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+@media (hover: hover) and (pointer: fine) { a.button.primary:hover { filter: brightness(1.06); } }
+.page-head .lead { margin-top: 10px; line-height: 1.6; color: var(--muted); }
+.links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 2px; padding: 0; list-style: none; line-height: 1.9; }
+.hub .card.question { margin-bottom: 14px; }
+
+/* Read by screen readers and search engines, not shown: e.g. "richtige Antwort" beside the check mark. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* /katalog?… (and a reload of the app's catalog): the served full list stays hidden until the app's catalog replaces
+   it (inline script in katalog.html), so it never flashes, nor stretches the page for scroll restoration. */
+.app-only #app[data-prerendered] > * { display: none; }

@@ -1,10 +1,14 @@
-import type { AppState, Choice, Question, Session, Translation } from '../domain/model'
+import type { AppState, Choice, Explanation, Question, Session, Translation } from '../domain/model'
 import { STATES } from '../domain/model'
+import { crumbsOf, neighbours, related } from '../domain/links'
 import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type CatalogFilter, type Status, poolFor, statusOf, verdict } from '../domain/rules'
 import { paginate } from '../domain/nav'
 import { examTrend, readiness } from '../domain/readiness'
-import { formatRoute } from '../domain/route'
+import { formatRoute, isTopic, stateSlug, topicSlug } from '../domain/route'
 import { searchCatalog } from '../domain/search'
+import { answerText, firstSentence, splitCredit } from '../domain/text'
+import { esc } from './html'
+import IMAGE_SIZES from './image-sizes.json'
 
 export interface Catalog {
   readonly questions: ReadonlyArray<Question>
@@ -34,9 +38,10 @@ const THEMES: ReadonlyArray<readonly [Theme, string]> = [['system', 'Automatisch
 const STATUS_LABEL: Record<Status, string> = { new: 'Neu', weak: 'Falsch', learning: 'Lernend', mastered: 'Sicher' }
 const STATUS_ORDER: ReadonlyArray<Status> = ['mastered', 'learning', 'weak', 'new']
 
-const esc = (s: string) =>
-  s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
-const label = (q: Question) => (q.state ? `${q.state} ${q.n}` : `Nr. ${q.n}`)
+/** index.html's <title>: the app's own, for every screen but the prerendered page a visitor arrived on. */
+export const APP_TITLE = 'Einbürgerungstest üben – Leben in Deutschland, alle 310 Fragen'
+
+export const label = (q: Question) => (q.state ? `${q.state} ${q.n}` : `Nr. ${q.n}`)
 const act = (action: string, arg?: string | number) =>
   `data-action="${action}"${arg === undefined ? '' : ` data-arg="${arg}"`}`
 /**
@@ -44,7 +49,8 @@ const act = (action: string, arg?: string | number) =>
  * A plain click is routed in the app, like a button.
  */
 const questionLink = (q: Question) =>
-  `<a class="qlink" href="${formatRoute({ _tag: 'question', id: q.id }, '')}" ${act('openQuestion', q.id)}>${label(q)}</a>`
+  `<a class="qlink" href="${questionHref(q)}" ${act('openQuestion', q.id)}>${label(q)}</a>`
+export const questionHref = (q: Question) => formatRoute({ _tag: 'question', id: q.id }, '')
 
 // Line icons drawn like the ink strokes around them. Plain SVG, so no glyph ever turns into an emoji.
 const ICONS = {
@@ -64,29 +70,45 @@ const ICONS = {
   // Bundesland-Fragen: a coat-of-arms shield.
   shield: 'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1z',
 } as const
-const icon = (name: keyof typeof ICONS) =>
+export const icon = (name: keyof typeof ICONS) =>
   `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${name === 'system' ? '<path class="half" d="M12 4a8 8 0 0 0 0 16z"/>' : ''}<path d="${ICONS[name]}"/></svg>`
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 const hasPictureAnswers = (q: Question) => q.img.length === 4
 
-const imagesHtml = (q: Question) =>
-  hasPictureAnswers(q) ? '' : q.img.map(src => `<img class="qimg" src="${src}" alt="Bild zur Frage" decoding="async">`).join('')
+const SIZES: Readonly<Record<string, ReadonlyArray<number> | undefined>> = IMAGE_SIZES
+/**
+ * Width and height (scripts/image-sizes.mjs), so the box is right before the image arrives: no layout shift.
+ * --w and --ar let CSS cap the height without stretching the picture.
+ */
+export const sized = (src: string) => {
+  const [w, h] = SIZES[src] ?? []
+  return w && h ? ` width="${w}" height="${h}" style="--w:${w}px;--ar:${(w / h).toFixed(4)}"` : ''
+}
+
+/** `shows`: what the picture shows (the explanation's first sentence), only where the answer is on the page anyway. */
+const imagesHtml = (q: Question, shows: string | null) =>
+  hasPictureAnswers(q) ? '' : q.img.map(src =>
+    `<img class="qimg" src="${src}" alt="${esc(shows ? `Bild zur Frage: ${shows}` : 'Bild zur Frage')}"${sized(src)} decoding="async">`).join('')
 
 type AnswerMode = { readonly kind: 'pick'; readonly chosen: Choice | null } | { readonly kind: 'reveal'; readonly chosen: Choice | null }
 
 const enText = (text: string) => `<small class="en" lang="en">${esc(text)}</small>`
 
-const answersHtml = (q: Question, mode: AnswerMode, en: Translation | undefined) => {
+/** Says right and wrong in words too: a hidden label for screen readers and search engines, beside the mark. */
+const said = (text: string) => `<span class="sr-only">${text}</span>`
+
+const answersHtml = (q: Question, mode: AnswerMode, en: Translation | undefined, shows: string | null) => {
   const pictures = hasPictureAnswers(q)
   return `<div class="answers ${pictures ? 'pictures' : ''}">${q.a.map((text, i) => {
     const reveal = mode.kind === 'reveal'
     const right = reveal && i === q.s
     const wrong = reveal && i === mode.chosen && i !== q.s
     const cls = [right ? 'right' : '', wrong ? 'wrong' : '', !reveal && i === mode.chosen ? 'chosen' : ''].join(' ')
-    const img = pictures ? `<img src="${q.img[i]}" alt="${esc(text)}" decoding="async">` : ''
+    const img = pictures ? `<img src="${q.img[i]}" alt="${esc(right && shows ? `${text}: ${shows}` : text)}"${sized(q.img[i] ?? '')} decoding="async">` : ''
     // The mark repeats what the colour says, so right and wrong never depend on colour alone.
-    const mark = right ? `<em class="mark" aria-label="richtig">${icon('check')}</em>` : wrong ? `<em class="mark" aria-label="falsch">${icon('cross')}</em>` : ''
+    const mark = right ? `<em class="mark">${icon('check')}${said('richtige Antwort')}</em>`
+      : wrong ? `<em class="mark">${icon('cross')}${said('falsch')}</em>` : ''
     const body = `<b>${'ABCD'[i]}</b>${img}<span>${esc(text)}${en ? enText(en.a[i] ?? '') : ''}</span>${mark}`
     return reveal
       ? `<div class="answer ${cls}">${body}</div>`
@@ -95,7 +117,8 @@ const answersHtml = (q: Question, mode: AnswerMode, en: Translation | undefined)
 }
 
 interface CardOptions {
-  readonly heading?: 'h2' | 'h3'
+  /** h1 where the question is the page's subject (/frage/21). */
+  readonly heading?: 'h1' | 'h2' | 'h3'
   /** The translation, when the card may offer one (never in the exam). */
   readonly en?: Translation | undefined
   readonly prefs: Prefs
@@ -103,6 +126,13 @@ interface CardOptions {
   readonly toggle?: boolean
   /** Whether the question is bookmarked; leave out for no Merken switch (the exam has none). */
   readonly marked?: boolean
+  /** More inside the card, after the answers (the explanation on a Bundesland page). */
+  readonly after?: string
+  /**
+   * The question's explanation, on pages that show the answer anyway: the image alt texts then say what the
+   * question's picture and the right picture show. Never in a session, where it would give the answer away.
+   */
+  readonly explanation?: string | undefined
 }
 
 const enToggle = (on: boolean) =>
@@ -111,17 +141,21 @@ const enToggle = (on: boolean) =>
 const markToggle = (id: string, on: boolean) =>
   `<button class="mark-toggle ${on ? 'on' : ''}" ${act('toggleMark', id)} aria-pressed="${on}" aria-label="Merken" title="Merken">${icon('bookmark')}</button>`
 
-const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
+export const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
   const heading = o.heading ?? 'h2'
   const en = o.en && o.prefs.en ? o.en : undefined
   const tools = (o.marked === undefined ? '' : markToggle(q.id, o.marked)) + (o.en && o.toggle !== false ? enToggle(o.prefs.en) : '')
+  // A photo credit is printed under the question, not inside its heading.
+  const { text, credit } = splitCredit(q.q)
+  const shows = mode.kind === 'reveal' && o.explanation ? firstSentence(o.explanation) : null
   return `
   <article class="card question" data-id="${q.id}">
     <div class="meta"><p class="muted small">${meta}</p>${tools ? `<span class="tools">${tools}</span>` : ''}</div>
-    <${heading} lang="de">${esc(q.q)}</${heading}>
+    <${heading} lang="de">${esc(text)}</${heading}>
+    ${credit ? `<p class="credit muted" lang="de">${esc(credit)}</p>` : ''}
     ${en ? `<p class="en q-en" lang="en">${esc(en.q)}</p>` : ''}
-    ${imagesHtml(q)}
-    ${answersHtml(q, mode, en)}
+    ${imagesHtml(q, shows)}
+    ${answersHtml(q, mode, en, shows)}${o.after ?? ''}
   </article>`
 }
 
@@ -395,14 +429,66 @@ export const confirmLeave = () => `<div class="card confirm" role="dialog" aria-
   <div class="row"><button ${act('closeConfirm')}>Weiter schreiben</button><button class="primary" ${act('leaveNow')}>Abbrechen</button></div></div>`
 
 /** A top bar without progress: a way back and a title. */
-const plainBar = (title: string, back: 'close' | 'back', right = '') =>
+export const plainBar = (title: string, back: 'close' | 'back', right = '') =>
   `<div class="topbar"><button class="link" ${act('leave')} aria-label="${back === 'back' ? 'Zurück' : 'Schließen'}">${icon(back)}</button>
     <span class="title">${title}</span><span class="right">${right}</span></div>`
 
-/** One question with its answer, at /frage/<n>. From the catalog the way back is an arrow, else an X. */
-export const questionPage = (state: AppState, q: Question, catalog: Catalog, prefs: Prefs, overCatalog: boolean) =>
+/** Breadcrumbs as links; the last one is the page itself. Also the BreadcrumbList data of the prerendered page. */
+export const crumbs = (items: ReadonlyArray<{ readonly name: string; readonly path: string }>) =>
+  `<nav class="crumbs" aria-label="Brotkrümelnavigation"><ol>${items.map((c, i) => i === items.length - 1
+    ? `<li aria-current="page">${esc(c.name)}</li>`
+    : `<li><a href="${c.path || './'}">${esc(c.name)}</a></li>`).join('')}</ol></nav>`
+
+/**
+ * A plain link to a question page, with its question text; for lists of questions. With `explanation`, the right
+ * answer under it ("Bild 1" says what it shows; see answerText).
+ */
+export const questionItem = (q: Question, explanation?: string) =>
+  `<li><a href="${questionHref(q)}"><span class="n">${label(q)}</span> ${esc(q.q)}</a>${explanation === undefined ? ''
+    : `<p class="ans"><span class="muted">Antwort:</span> ${esc(answerText(q.a[q.s] ?? '', explanation))}</p>`}</li>`
+
+/** Opening the app: home, or home with this Bundesland chosen (`?land=by`, applied once by the router). */
+export const ctaHref = (state: Question['state']) => (state ? `./?land=${state.toLowerCase()}` : './')
+
+/**
+ * What a question page adds below the card: the explanation, its topic or Bundesland, previous and next, related
+ * questions and the way into the app. Plain links (full page loads), so back always returns to this page. Without
+ * the explanations (not loaded yet in the app) only what needs none of them.
+ */
+const questionMore = (q: Question, catalog: Catalog, explain: ReadonlyMap<string, Explanation> | null) => {
+  const ex = explain?.get(q.id)
+  const topic = ex && isTopic(ex.topic) ? ex.topic : null
+  const where = q.state
+    ? `<p class="muted small topic">Bundesland: <a href="bundesland/${stateSlug(q.state)}">alle 10 Fragen für ${STATES[q.state]}</a></p>`
+    : topic ? `<p class="muted small topic">Thema: <a href="thema/${topicSlug(topic)}">${esc(topic)}</a></p>` : ''
+  const explanation = ex
+    ? `<section class="card explain" aria-labelledby="explain-title"><h2 id="explain-title">Erklärung</h2><p>${esc(ex.de)}</p>${where}</section>`
+    : ''
+  const { prev, next } = neighbours(catalog.questions, q)
+  const nav = `<nav class="q-nav" aria-label="Vorherige und nächste Frage">${
+    prev ? `<a rel="prev" href="${questionHref(prev)}">${icon('back')}<span>${label(prev)}</span></a>` : '<span></span>'}${
+    next ? `<a rel="next" href="${questionHref(next)}"><span>${label(next)}</span>${icon('forward')}</a>` : '<span></span>'}</nav>`
+  const topicOf = (x: Question) => explain?.get(x.id)?.topic ?? null
+  const more = related(catalog.questions, topicOf, q, 4)
+  const relatedHtml = more.length
+    ? `<section class="related" aria-labelledby="related-title"><h2 id="related-title">${q.state ? `Weitere Fragen für ${STATES[q.state]}` : 'Weitere Fragen zum Thema'}</h2>
+      <ul class="qlist">${more.map(x => questionItem(x)).join('')}</ul></section>`
+    : ''
+  return `${explanation}${nav}${relatedHtml}
+    <p class="cta"><a class="button primary" href="${ctaHref(q.state)}">Jetzt alle 310 Fragen üben</a></p>`
+}
+
+/**
+ * One question with its answer, at /frage/<n>. From the catalog the way back is an arrow, else an X.
+ * The build prerenders this very markup into /frage/<n>.html (with the starting state), so when the app takes
+ * over the page it draws the same thing again: no flash, no layout shift.
+ */
+export const questionPage = (state: AppState, q: Question, catalog: Catalog, prefs: Prefs, overCatalog: boolean,
+  explain: ReadonlyMap<string, Explanation> | null) =>
   `${plainBar('Frage', overCatalog ? 'back' : 'close')}
-    ${card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, { en: catalog.en.get(q.id), prefs, marked: q.id in state.marked })}
+    ${crumbs(crumbsOf(q))}
+    ${card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, { heading: 'h1', en: catalog.en.get(q.id), prefs, marked: q.id in state.marked, explanation: explain?.get(q.id)?.de })}
+    ${questionMore(q, catalog, explain)}
     ${keys('<kbd>M</kbd> merken')}`
 
 const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 })

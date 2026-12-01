@@ -42,7 +42,9 @@ export const update = (byId: ReadonlyMap<string, Question>) => {
       const pick = s.picks[i] ?? null
       return pick === null ? p : record(p, id, isCorrect(id, pick), now)
     }, state.progress)
-    const exams = [{ date: now, ...result, state: state.state }, ...state.exams].slice(0, MAX_EXAM_HISTORY)
+    // The Bundesland the exam was drawn for (its state questions), not today's choice, which may have changed since.
+    const drawnFor = s.ids.map(id => byId.get(id)?.state).find(x => x != null) ?? state.state
+    const exams = [{ date: now, ...result, state: drawnFor }, ...state.exams].slice(0, MAX_EXAM_HISTORY)
     return { ...state, progress, exams, session: { ...s, result } }
   }
 

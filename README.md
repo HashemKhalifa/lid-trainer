@@ -1,67 +1,58 @@
 # LiD Trainer
 
-A calm study app for the German **Einbürgerungstest** / **Leben in Deutschland** test, with every question translated to English. It is a PWA: it installs on the iPhone home screen, keeps your progress on the device and works offline.
+A calm study app for the German **Einbürgerungstest** / **Leben in Deutschland** test, with every question translated to English and explained. It is a PWA: it installs on the iPhone home screen, keeps your progress on the device and works offline.
 
-**Open it:** https://hashemkhalifa.github.io/lid-trainer/ · [English page](https://hashemkhalifa.github.io/lid-trainer/en/)
+**Open it:** https://hashemkhalifa.github.io/lid-trainer/ · [English page](https://hashemkhalifa.github.io/lid-trainer/en/) · [all questions](https://hashemkhalifa.github.io/lid-trainer/katalog)
 
-| Home | Lernen (with English) | Üben | Prüfung |
-|---|---|---|---|
-| <img src="docs/screenshots/light-home.png" width="200" alt="Home screen with exam readiness, reading and mastery rings"> | <img src="docs/screenshots/light-learn.png" width="200" alt="Learn card with the correct answer and English translation"> | <img src="docs/screenshots/light-practice.png" width="200" alt="Practice card after a wrong answer"> | <img src="docs/screenshots/light-exam.png" width="200" alt="Mock exam with question grid and timer"> |
-| <img src="docs/screenshots/dark-home.png" width="200" alt="Home screen, dark mode"> | <img src="docs/screenshots/dark-learn.png" width="200" alt="Learn card, dark mode"> | <img src="docs/screenshots/dark-practice.png" width="200" alt="Practice card, dark mode"> | <img src="docs/screenshots/dark-exam.png" width="200" alt="Mock exam, dark mode"> |
+| Home | Question page | Catalog | Lernen (with English) | Üben | Prüfung |
+|---|---|---|---|---|---|
+| <img src="docs/screenshots/light-home.png" width="150" alt="Home screen with exam readiness, reading and mastery rings"> | <img src="docs/screenshots/light-question.png" width="150" alt="Question 21 with its answer marked, breadcrumbs and explanation"> | <img src="docs/screenshots/light-catalog.png" width="150" alt="Catalog with search, filters and page arrows"> | <img src="docs/screenshots/light-learn.png" width="150" alt="Learn card with the correct answer and English translation"> | <img src="docs/screenshots/light-practice.png" width="150" alt="Practice card after a wrong answer"> | <img src="docs/screenshots/light-exam.png" width="150" alt="Mock exam with question grid and timer"> |
+| <img src="docs/screenshots/dark-home.png" width="150" alt="Home screen, dark mode"> | <img src="docs/screenshots/dark-question.png" width="150" alt="Question page, dark mode"> | <img src="docs/screenshots/dark-catalog.png" width="150" alt="Catalog, dark mode"> | <img src="docs/screenshots/dark-learn.png" width="150" alt="Learn card, dark mode"> | <img src="docs/screenshots/dark-practice.png" width="150" alt="Practice card, dark mode"> | <img src="docs/screenshots/dark-exam.png" width="150" alt="Mock exam, dark mode"> |
+
+## The test
+
+33 questions: 30 of the 300 general ones plus 3 of the 10 for your Bundesland, so 310 matter for you. You have 60 minutes. 15 correct answers pass the test; naturalisation (Einbürgerung) needs 17. Source: [BAMF](https://www.bamf.de/DE/Themen/Integration/ZugewanderteTeilnehmende/Integrationskurse/Abschlusspruefung/abschlusspruefung-node.html).
 
 ## Install on iPhone
 
-Open the link in **Safari**, tap **Share → Zum Home-Bildschirm**, and always start it from the home-screen icon. Home-screen apps keep their data; a Safari tab left unused for 7 days may not.
+Open the link in **Safari**, tap **Share → Zum Home-Bildschirm**, and always start it from the home-screen icon. Home-screen apps keep their data; a Safari tab left unused for 7 days may not. After one online start the whole app, all questions and images included, works offline.
 
-The test has 33 questions: 30 of the 300 general ones plus 3 of the 10 for your Bundesland. You have 60 minutes. 15 correct answers pass the test; naturalization (Einbürgerung) needs 17. Source: [BAMF](https://www.bamf.de/DE/Themen/Integration/ZugewanderteTeilnehmende/Integrationskurse/Abschlusspruefung/abschlusspruefung-node.html).
+## Features
 
-## How to study
+1. **Lernen**: every question in official order with its answer shown. **EN** shows the English translation under the German text. The app remembers where you stopped.
+2. **Üben**: 20 questions at a time with instant feedback, ordered by spaced repetition: questions you got wrong last time first, then reviews that are due (a question rests 10 minutes after one right answer, then 1, 3, 7, 16 and 35 days as the streak grows), then unseen ones (those already read in Lernen first). A question counts as „Sicher“ after 3 correct answers in a row.
+3. **Prüfung simulieren**: a real exam draw (30 + 3) with a 60-minute timer and no feedback until you submit.
 
-1. **Lernen**: read every question with its answer shown, in official order. Tap **EN** for the English translation. The app remembers where you stopped.
-2. **Üben**: 20 questions at a time with instant feedback, picked by spaced repetition. Questions you got wrong last time come first, then reviews that are due (a question rests 10 minutes after one right answer, then 1, 3, 7, 16 and 35 days as the streak grows), then unseen ones (those already read in Lernen first). A question counts as "Sicher" after 3 correct answers in a row.
-3. **Prüfung simulieren**: a real exam draw (30 + 3), with a 60-minute timer and no feedback until you submit.
+On home, when they apply: **Fehler wiederholen** (everything you got wrong last time), **Gemerkte üben** (your bookmarks) and **Bundesland-Fragen** (all 10 questions of your Bundesland, the ones you need most first).
 
-More ways to practise appear on home when they apply: **Fehler wiederholen** (everything you got wrong last time), **Gemerkte üben** (your bookmarks) and **Bundesland-Fragen** (all 10 questions of your Bundesland, the ones you need most first).
+- **Prüfungsreife** (top of home): the score you would most likely get today („≈ 28 von 33“), the chance of reaching 17 (Einbürgerung) and 15 (bestanden), and your last exam scores as a small line between the 15 and 17 marks. Each question gets a chance from your history: 25 % (guessing) if never answered, otherwise a smoothed share of right answers that rises with the streak and is capped at 50 % if you missed it last time; the exam's random 30 + 3 are then combined exactly. See `src/domain/readiness.ts`.
+- **Merken**: the bookmark icon on a card (Lernen, Üben, Katalog, a question page; not in the exam). The catalog's **Gemerkt** filter lists them.
+- **Verlauf** (`/verlauf`, „Alle anzeigen“ under Letzte Prüfungen): the last 50 exams with date, score and verdict, and a chart with the 15 and 17 lines.
+- **Katalog**: all questions with answers, 50 per page with ‹ › arrows, a sideways swipe on the list or <kbd>←</kbd> <kbd>→</kbd>. Search, filter by Falsch / Neu / Lernend / Sicher / Gemerkt. Type a number (`21`, `Nr. 21`, `by 3`, `BY-3`) to put that question first; Enter (Go on the iPhone) opens it.
+- **Question pages** (`/frage/21`): the question, its answer, a short explanation, the topic or Bundesland, previous/next and related questions.
+- **English**: translations of all 460 questions (EN switch) and English explanations; static English pages for search (see [SEO](#seo)).
+- **Appearance**: the three icons at the top right of home: **Automatisch** (follows the system), **Hell**, **Dunkel**. Remembered per device.
 
-- **Prüfungsreife** (top of home): the score you would most likely get in the real exam today (e.g. „≈ 28 von 33“), the chance of reaching 17 (Einbürgerung) and 15 (bestanden), and your last exam scores as a small line between the 15 and 17 marks. Each question gets a chance of being answered right from your history: 25 % (guessing) if you have never answered it, otherwise a smoothed share of right answers that rises with the current streak and is capped at 50 % if you missed it last time. The exam's 30 + 3 random questions are then combined exactly. See `src/domain/readiness.ts`.
-- **Merken**: the bookmark icon on a card (Lernen, Üben, Katalog, a single question; not in the exam) keeps a question for later. The catalog's **Gemerkt** filter lists them.
-- **Verlauf** (`/verlauf`, „Alle anzeigen“ under Letzte Prüfungen): the last 50 simulated exams with date, score and verdict, and a chart with the 15 and 17 lines.
+### Gestures and keys
 
-## Data
+- **Touch:** swipe a card left for the next question and right for the previous one. Swipe in from the left edge (or Android's back gesture) to close a session or the catalog; swipe a zoomed picture down to put it away. Buttons keep working too.
+- **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>M</kbd> merkt the question (<kbd>B</kbd> too in Lernen and on a question page, where it is not an answer), <kbd>Esc</kbd> closes. Browser back and forward move between views.
 
-`public/data/en.json` holds English translations of all 460 questions, written for this app as a study aid (not official). Each batch was checked against the German by a second reviewer, and every number was compared mechanically.
+It works on phones in portrait and landscape, on tablets and on desktop.
 
-`public/data/questions.json` holds all 460 official questions from the BAMF Gesamtfragenkatalog, taken from [bamf-lid-dataset](https://github.com/YehorAltshuler/bamf-lid-dataset) and verified by SHA-256. Every answer key was cross-checked against a second dataset parsed independently from the same PDF. Images are full resolution: PNGs are stored as lossless WebP and JPEGs are left unchanged.
+## Your progress and backups
 
-Refresh the data with `pnpm data` (needs `cwebp`).
+Progress, bookmarks and exam history are stored on the device in IndexedDB (older `localStorage` data moves over automatically). The app asks the browser to keep this storage; when it agrees, the backup card says „Auf diesem Gerät dauerhaft gespeichert.“ **Fortschritt sichern** on home saves everything as a file (e.g. to iCloud Drive), **Wiederherstellen** loads it on another phone.
 
-## Develop
+## URLs
 
-```sh
-pnpm install
-pnpm dev          # http://localhost:5173/lid-trainer/, also on your LAN for the phone
-pnpm test         # domain, storage and catalogue tests
-pnpm build && pnpm preview --port 4173 & node scripts/smoke.mjs   # end-to-end in Chrome
-node scripts/screens.mjs /tmp/shots --readme   # screenshots (needs the preview); --readme refreshes docs/screenshots
-```
+Everything lives below https://hashemkhalifa.github.io/lid-trainer/.
 
-The app is served under `/lid-trainer/` (Vite `base`), in development as on GitHub Pages.
-
-## Moving around
-
-- **Touch:** swipe a card left for the next question and right for the previous one. Swipe in from the left edge (or use Android's back gesture) to close a session or the catalog, and swipe a zoomed picture down to put it away. The buttons keep working too.
-- **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>M</kbd> merkt the question (<kbd>B</kbd> too in Lernen and on a single question, where it is not an answer), <kbd>Esc</kbd> closes. The browser's back and forward buttons move between views as well.
-- **Catalog:** 50 questions per page, with ‹ › arrows above and below the list, a sideways swipe on the list, or <kbd>←</kbd> <kbd>→</kbd> on desktop. Searching or filtering starts again at page one. Type a number (`21`, `Nr. 21`, `by 3`, `BY-3`) to put that question first; Enter (Go on the iPhone keyboard) opens it.
-
-It works on phones in portrait and landscape, on tablets and in desktop browsers.
-
-## Links
-
-Every screen has its own address below https://hashemkhalifa.github.io/lid-trainer/, so links, reloads and the back and forward buttons work:
+App screens (deep links, reloads and back/forward work):
 
 | Path | Screen |
 |---|---|
-| `/` | home |
+| `/` | home; `/?land=by` chooses that Bundesland once, then becomes `/` |
 | `/katalog?suche=Wappen&filter=gemerkt&seite=2` | catalog with search, filter (`falsch`, `neu`, `lernend`, `sicher`, `gemerkt`) and page |
 | `/frage/21`, `/frage/by-3` | one question with its answer (general by number, state as `<Land>-<n>`) |
 | `/lernen/57` | Lernen at question 57 |
@@ -69,16 +60,82 @@ Every screen has its own address below https://hashemkhalifa.github.io/lid-train
 | `/lernen/ergebnis`, `/ueben/ergebnis`, `/pruefung/ergebnis` | the result of that session |
 | `/verlauf` | exam history |
 
-A link to a practice or exam that no longer exists, or to an unknown path, opens home. GitHub Pages serves the deep links through copies of `index.html` (`404.html`, `katalog.html`, …), and the service worker opens them offline.
+A link to a session that no longer exists, or to an unknown path, opens home.
 
-## Appearance
+Static pages, prerendered for search engines (each also works without JavaScript):
 
-Use the three icons at the top right of the home screen: **Automatisch** (follows the iPhone's light/dark setting), **Hell** or **Dunkel**. The app remembers your choice.
+| Path | Page | App |
+|---|---|---|
+| `/frage/21` … `/frage/300`, `/frage/by-1` … (460) | question, answer, explanation, links | the app redraws the same markup and takes over |
+| `/katalog` | all 460 questions with answers, as links | stays as served on a first visit; its button opens the app catalog |
+| `/bundesland/bayern` (16) | the state's 10 questions with explanations, test format | stays as served; „Mit Bayern üben“ opens `/?land=by` |
+| `/thema/geschichte` (7 topics) | the general questions of one topic | stays as served |
+| `/en/` | English landing page | none |
+| `/en/question/21`, `/en/question/by-3` (460) | English question, answers with the German original, explanation | none (static, links into the app) |
+| `/en/state/bayern` (16), `/en/catalog` | English twins of the state pages and the catalog | none |
 
-## Your progress
+`/lernen`, `/ueben`, `/pruefung`, `/verlauf` and `404.html` are the app shell with `noindex`. GitHub Pages has no SPA fallback, so the build writes a file for every path: `/x` is served from `x.html`, and anything else (e.g. `/lernen/57`) from `404.html`, which boots the app at that URL. The service worker opens German app pages offline from the cached shell; it never answers `/en/` pages with it.
 
-Progress, bookmarks and exam history are stored on the device in IndexedDB (older `localStorage` data moves over automatically). The app asks the browser to keep this storage; when it agrees, the backup card says „Auf diesem Gerät dauerhaft gespeichert.“ Use **Fortschritt sichern** on the home screen to save it as a file, e.g. in iCloud Drive, and **Wiederherstellen** to load it on a new phone.
+## SEO
+
+- `pnpm build` runs `scripts/prerender.mjs` after `vite build`. It loads `src/seo/build.ts` through Vite, so the German pages are drawn by the app's own views (`src/ui/view.ts`, `src/ui/pages.ts`) into `dist/index.html` as the template (hashed bundle URLs stay right). The English pages come from `src/seo/english.ts` with the stylesheet of `en/index.html`.
+- Every page has its own title, description, self-referencing canonical, Open Graph tags and BreadcrumbList JSON-LD. German and English twins name each other with `hreflang` (`x-default` is German). English question pages also carry Education Q&A (`Quiz` with `Flashcard` questions), which Google supports for English only; the answer is visible on the page.
+- `dist/sitemap.xml` is generated from the same page list: every indexable URL with its hreflang pair and `lastmod` = `CONTENT_DATE` in `src/seo/site.ts` (bump it when the content changes, not per build).
+- Home links the catalog, the 16 Bundesländer and the topics; `/en/` links the English catalog and states. Every question is at most two clicks from home (German) or from `/en/` (English).
+- `pnpm seo-check` checks `dist/` like a crawler: sitemap URLs served, one canonical and one h1, unique titles and descriptions, reciprocal hreflang, JSON-LD parses, Flashcard data matches the visible answer, no broken internal links, noindex on app routes, images with width and height, no app bundle on English pages, click depth.
+
+### Search Console
+
+1. In [Google Search Console](https://search.google.com/search-console) add a **URL-prefix** property for `https://hashemkhalifa.github.io/lid-trainer/` (a domain property is not possible on `github.io`).
+2. Choose **HTML file** verification and put the downloaded `google….html` into `public/`; Vite copies it to `dist/`, so it is served at `/lid-trainer/google….html` after the next deploy. Then press **Verify**.
+3. Under **Sitemaps** submit `sitemap.xml` (i.e. `https://hashemkhalifa.github.io/lid-trainer/sitemap.xml`). A `robots.txt` inside `/lid-trainer/` is ignored (only the domain root's counts), so the sitemap is submitted here.
+4. Use **URL inspection** on `/frage/21` and `/en/question/21` to request indexing and check the rendered page.
+
+## Data
+
+- `public/data/questions.json`: all 460 official questions from the BAMF Gesamtfragenkatalog, taken from [bamf-lid-dataset](https://github.com/YehorAltshuler/bamf-lid-dataset) and verified by SHA-256. Every answer key was cross-checked against a second dataset parsed independently from the same PDF. Images are full resolution (PNGs as lossless WebP, JPEGs unchanged). Refresh with `pnpm data` (needs `cwebp`).
+- `public/data/en.json`: English translations of all 460 questions, written for this app as a study aid (not official). Each batch was checked against the German by a second reviewer, and every number was compared mechanically.
+- `public/data/explain.json`: for every question its topic and a short explanation in German and English (`{ topic, de, en }`), written for this app (not official). `pnpm data` does not touch the two hand-written files.
+- `src/ui/image-sizes.json`: width and height of every question image, written by `scripts/image-sizes.mjs` (part of `pnpm build`), so images never shift the layout.
+
+## Project structure
+
+```
+index.html, en/index.html   the app's page and the English landing page (its <style> is shared by all English pages)
+src/main.ts                 controller: state, rendering, history layers, gestures and keys, taking over prerendered pages
+src/domain/                 pure, tested logic: model (schemas), app (reducer), rules, readiness, route (URLs),
+                            links (prev/next/related), search, catalog, nav
+src/ui/                     view.ts (HTML templates), pages.ts (catalog/Bundesland/topic pages), gestures.ts, html.ts
+src/services/Store.ts       IndexedDB storage, backups
+src/seo/                    site.ts (head, JSON-LD, hreflang, sitemap), build.ts (every prerendered file), english.ts
+public/                     data, icons, manifest, sw.js (service worker), og-image.png
+scripts/
+  prerender.mjs             writes the static pages, 404/app shells and sitemap.xml into dist/
+  image-sizes.mjs           writes src/ui/image-sizes.json
+  seo-check.mjs             checks dist/ for search engines
+  pages-server.mjs          serves dist/ like GitHub Pages (pages-resolve.mjs: the path → file rules)
+  smoke.mjs                 end-to-end test in real Chrome
+  screens.mjs               screenshots (README and design review)
+  fetch_data.py             downloads the question catalogue
+  deploy.sh                 test, build, check, publish
+```
+
+## Commands
+
+```sh
+pnpm install
+pnpm dev                 # http://localhost:5173/lid-trainer/, also on your LAN for the phone (app only, no prerendered pages)
+pnpm test                # unit tests (domain, storage, SEO helpers, the whole prerendered site)
+pnpm build               # image sizes, type check, vite build, prerender into dist/
+pnpm serve               # dist/ like GitHub Pages at http://localhost:4174/lid-trainer/
+pnpm seo-check           # after a build
+pnpm smoke               # after a build: end-to-end in Chrome (starts its own server; URL=… to test another)
+node scripts/screens.mjs /tmp/shots --readme   # after a build; --readme refreshes docs/screenshots
+pnpm run deploy          # see below
+```
+
+The app is served under `/lid-trainer/` (Vite `base`) in development as on GitHub Pages. The smoke and screenshot scripts need Google Chrome installed (Playwright `channel: 'chrome'`).
 
 ## Deploy
 
-`pnpm run deploy` runs the tests, builds, and publishes `dist/` to the `gh-pages` branch, which GitHub Pages serves. Installed apps pick up the new version on their next online start.
+`pnpm run deploy` (`scripts/deploy.sh`) runs the tests, builds, runs the SEO check and publishes `dist/` to the `gh-pages` branch, which GitHub Pages serves. Installed apps pick up the new version on their next online start.

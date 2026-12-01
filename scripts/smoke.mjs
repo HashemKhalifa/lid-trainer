@@ -1,8 +1,12 @@
 // End-to-end smoke test of the production build in real Chrome at iPhone Pro Max size.
-// Usage: pnpm build && pnpm preview --port 4173 &  node scripts/smoke.mjs [screenshot-dir]   (serves at /lid-trainer/)
+// Usage: pnpm build && node scripts/smoke.mjs [screenshot-dir]
+// Serves dist/ itself the way GitHub Pages does (scripts/pages-server.mjs: /x is x.html, unknown paths are 404.html
+// with status 404), so deep links meet the live site's statuses. URL=http://… tests a server of your own instead.
 import { chromium } from 'playwright-core'
+import { startPagesServer } from './pages-server.mjs'
 
-const URL = process.env.URL ?? 'http://localhost:4173/lid-trainer/'
+const server = process.env.URL ? null : await startPagesServer(0)
+const URL = process.env.URL ?? `http://localhost:${server.address().port}/lid-trainer/`
 const shots = process.argv[2]
 const errors = []
 const check = (ok, what) => {
@@ -60,6 +64,12 @@ await shot('1-home')
   await deep.goto(`${URL}katalog?filter=neu`).catch(() => {})
   const deepBooted = await deep.waitForSelector('#search', { timeout: 5000 }).then(() => true, () => false)
   check(deepBooted && await deep.locator('.chips button.on').innerText() === 'Neu', 'an offline deep link to /katalog boots from the service worker')
+  await deep.goto(`${URL}frage/by-3`).catch(() => {})
+  const question = await deep.waitForSelector('.question', { timeout: 5000 }).then(() => true, () => false)
+  check(question && (await deep.locator('.question .muted').first().innerText()).includes('BY 3'), 'an offline deep link to a never-visited /frage page opens it from the app shell')
+  // The English pages are not the app: offline, a never-visited one is not answered with the German shell.
+  await deep.goto(`${URL}en/question/21`).catch(() => {})
+  check(await deep.locator('[data-action=startLearn], #app').count() === 0, 'an offline English page is never answered with the German app shell')
   await fresh.close()
 }
 
@@ -330,7 +340,7 @@ check((await text('header')).includes('310'), 'app works offline')
   check(path() === `${root}katalog?filter=neu&seite=2` && (await count()).includes('51–100'), 'going forward onto a cold deep link reopens what its URL names')
   await p.goto(`${URL}frage/21`)
   await p.waitForSelector('.question')
-  await p.click('.question h2, .question h3')
+  await p.click('.question h1, .question h2, .question h3')
   await p.reload()
   await p.waitForSelector('.question')
   await p.goBack()
@@ -611,5 +621,206 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 932, height: 430, isMob
   await ctx.close()
 }
 
+// Prerendered pages: search engines and visitors from a search get the content in the HTML itself; the app takes
+// the page over without moving anything, and the Bundesland page's button starts the app with that state.
+{
+  const noJs = await browser.newContext({ viewport: { width: 430, height: 932 }, isMobile: true, hasTouch: true, javaScriptEnabled: false })
+  const p = await noJs.newPage()
+  const res = await p.goto(`${URL}frage/21`)
+  check(res.status() === 200 && await p.locator('h1').innerText() === 'Welches ist das Wappen der Bundesrepublik Deutschland?'
+    && await p.locator('.answer.right').count() === 1 && await p.locator('.explain p').first().isVisible()
+    && (await p.title()).startsWith('Frage 21:'), '/frage/21 without JavaScript: the question, its answer and the explanation are in the page')
+  await p.goto(`${URL}bundesland/bayern`)
+  check(await p.locator('h1').innerText() === 'Einbürgerungstest Bayern: alle 310 Fragen' && await p.locator('.question').count() === 10,
+    '/bundesland/bayern without JavaScript: all 10 Bayern questions')
+  await p.goto(`${URL}katalog`)
+  check(await p.locator('.qlist li').count() === 460, '/katalog without JavaScript: all 460 questions as links')
+  await noJs.close()
+
+  const ctx = await browser.newContext({ viewport: { width: 430, height: 932 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+  // Layout shifts and the largest paint from the very first frame, before the app runs.
+  await ctx.addInitScript(() => {
+    window.__cls = 0
+    window.__lcp = 0
+    new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value }).observe({ type: 'layout-shift', buffered: true })
+    new PerformanceObserver(l => { window.__lcp += l.getEntries().length }).observe({ type: 'largest-contentful-paint', buffered: true })
+  })
+  const p2 = await ctx.newPage()
+  const pageErrors = []
+  p2.on('console', m => m.type() === 'error' && !/status of 404/.test(m.text()) && pageErrors.push(m.text()))
+  p2.on('pageerror', e => pageErrors.push(String(e)))
+  const root = new globalThis.URL(URL).pathname
+  const path = () => { const u = new globalThis.URL(p2.url()); return u.pathname + u.search }
+  const takenOver = () => p2.waitForFunction(() => !document.querySelector('#app[data-prerendered]') && document.querySelector('#app')?.dataset.screen !== undefined)
+  const settle = () => p2.waitForTimeout(400)
+
+  await p2.goto(`${URL}frage/21`)
+  await takenOver()
+  await settle()
+  const vitals = await p2.evaluate(() => ({ cls: window.__cls, lcp: window.__lcp }))
+  check(vitals.cls < 0.02 && vitals.lcp === 1, `the app takes over /frage/21 without layout shift (CLS ${vitals.cls.toFixed(4)}) or a second largest paint (${vitals.lcp})`)
+  check(await p2.locator('h1').innerText() === 'Welches ist das Wappen der Bundesrepublik Deutschland?' && await p2.locator('.explain').count() === 1
+    && path() === `${root}frage/21`, 'after the take-over the question page is unchanged, explanation included')
+  await p2.click('.question .mark-toggle')
+  check(await p2.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true', 'Merken works on a prerendered question page')
+  await p2.click('.topbar [data-action=leave]')
+  await settle()
+  check(await p2.locator('[data-action=startLearn]').count() === 1 && path() === root && (await p2.title()).startsWith('Einbürgerungstest üben'),
+    'X on a prerendered question page goes home, with the app\'s title (not the question\'s)')
+  await p2.goto(`${URL}frage/21`)
+  await takenOver()
+  await p2.click('a[rel=next]')
+  await p2.waitForURL(/frage\/22$/)
+  await takenOver()
+  check((await p2.locator('.question .muted').first().innerText()).includes('Nr. 22'), '„Nr. 22 →“ opens the next question page')
+  await p2.goBack()
+  await takenOver()
+  check(path() === `${root}frage/21` && (await p2.locator('h1').innerText()).startsWith('Welches ist das Wappen'), 'back returns to the question before')
+  await p2.click('.question .mark-toggle')
+  await p2.goBack()
+  await settle()
+  check(await p2.locator('[data-action=startLearn]').count() === 1 && path() === root, 'after a tap on a prerendered question, back goes home')
+
+  // A visitor who chose another state taps „Mit Bayern üben“.
+  await p2.selectOption('select[data-change=setState]', 'BE')
+  check((await p2.locator('header').first().innerText()).includes('Berlin'), 'state set to Berlin before the Bayern page')
+  const hub = await p2.goto(`${URL}bundesland/bayern`)
+  await takenOver()
+  await settle()
+  check(hub.status() === 200 && await p2.locator('#app[data-screen=static] h1').innerText() === 'Einbürgerungstest Bayern: alle 310 Fragen'
+    && await p2.evaluate(() => window.__cls) < 0.02, '/bundesland/bayern stays as served once the app runs')
+  await p2.click('.cta a.button')
+  await p2.waitForSelector('[data-action=startLearn]')
+  await settle()
+  check((await p2.locator('header').first().innerText()).includes('310 Fragen für Bayern') && path() === root, '„Mit Bayern üben“ opens the app with Bayern chosen, at /')
+
+  const thema = await p2.goto(`${URL}thema/geschichte`)
+  await takenOver()
+  check(thema.status() === 200 && (await p2.locator('h1').innerText()).startsWith('Geschichte:') && await p2.locator('.qlist li').count() > 30,
+    '/thema/geschichte lists its questions with answers')
+  await p2.goto(`${URL}katalog`)
+  await takenOver()
+  check(await p2.locator('#app[data-screen=static] .qlist li').count() === 460, 'a first visit to /katalog shows the full list')
+  await p2.click('[data-action=browse]')
+  await settle()
+  check(await p2.locator('#search').count() === 1 && path() === `${root}katalog`, 'its button opens the app catalog')
+  await p2.goBack()
+  await settle()
+  check(await p2.locator('[data-action=startLearn]').count() === 1 && path() === root, 'back from there goes home')
+
+  // English twins: static pages in English, no app; the German app never takes them over.
+  const enQ = await p2.goto(`${URL}en/question/21`)
+  await settle()
+  const enQuestion = await p2.evaluate(() => ({
+    lang: document.documentElement.lang,
+    h1: document.querySelector('h1')?.textContent,
+    answer: document.querySelector('.answer-line')?.textContent ?? '',
+    de: document.querySelector('link[hreflang=de]')?.getAttribute('href'),
+    ld: [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => JSON.parse(s.textContent)['@type']),
+    app: document.querySelector('#app, script[type=module]') !== null,
+    cls: window.__cls,
+  }))
+  check(enQ.status() === 200 && enQuestion.lang === 'en' && enQuestion.h1 === 'Which is the coat of arms of the Federal Republic of Germany?'
+    && enQuestion.answer.includes('Image 1') && enQuestion.de?.endsWith('/lid-trainer/frage/21') && enQuestion.ld.includes('Quiz')
+    && enQuestion.ld.includes('BreadcrumbList') && !enQuestion.app && path() === `${root}en/question/21` && enQuestion.cls < 0.02,
+  '/en/question/21: the English question with its answer, Flashcard data and its German twin, no app, no layout shift')
+  await p2.click('a[rel=next]')
+  await p2.waitForURL(/en\/question\/22$/)
+  check((await p2.locator('h1').innerText()) === 'What form of state does Germany have?', 'its next link opens the English question 22')
+  await p2.goto(`${URL}en/`)
+  await p2.click('a[href="catalog"]')
+  await p2.waitForURL(/en\/catalog$/)
+  check(await p2.locator('.qlist a[href^="en/question/"]').count() === 460, 'the English home links the English catalog with all 460 questions')
+  await p2.goto(`${URL}en/`)
+  await p2.click('a[href="state/hessen"]')
+  await p2.waitForURL(/en\/state\/hessen$/)
+  check(await p2.locator('article.question').count() === 10 && (await p2.locator('h1').innerText()).includes('Hesse (Hessen)'), '/en/state/hessen shows the 10 Hessen questions in English')
+  await p2.click('a.cta')
+  await p2.waitForSelector('[data-action=startLearn]')
+  await settle()
+  check((await p2.locator('header').first().innerText()).includes('Hessen') && path() === root, 'its button starts the app with Hessen chosen')
+  const missing = await p2.goto(`${URL}gibt-es-nicht`)
+  await p2.waitForSelector('[data-action=startLearn]')
+  check(missing.status() === 404 && path() === root, 'an unknown path answers 404 (as on GitHub Pages) and the app shows home')
+  const deep = await p2.goto(`${URL}lernen/57`)
+  await p2.waitForSelector('.question')
+  check(deep.status() === 404 && await p2.evaluate(() => document.querySelector('meta[name=robots]')?.content) === 'noindex'
+    && (await p2.locator('.question .muted').first().innerText()).includes('Nr. 57'), '/lernen/57 is served by 404.html (noindex) and opens Lernen there')
+  const appRoute = await p2.goto(`${URL}verlauf`)
+  check(appRoute.status() === 200 && await p2.evaluate(() => document.querySelector('meta[name=robots]')?.content) === 'noindex', '/verlauf is served (200) but noindex')
+  const dir = await p2.goto(`${URL}en`)
+  check(dir.status() === 200 && path() === `${root}en/` && dir.request().redirectedFrom() !== null, '/en redirects to /en/ like GitHub Pages')
+  check(pageErrors.length === 0, `no console errors on the prerendered pages ${pageErrors.length ? JSON.stringify(pageErrors) : ''}`)
+  await ctx.close()
+}
+
+// Served pages on a slow line, a running exam under a Bundesland link, and phone-width layout.
+{
+  // Service workers blocked, so the routes below see every data request.
+  const ctx = await browser.newContext({ viewport: { width: 430, height: 932 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' })
+  const p = await ctx.newPage()
+  const gate = pattern => {
+    let open
+    const opened = new Promise(r => { open = r })
+    // Once opened, later requests pass straight through.
+    return ctx.route(pattern, async route => { await opened; await route.continue() }).then(() => () => open())
+  }
+  const settle = () => p.waitForTimeout(400)
+
+  // The explanations come late: the app takes the page over without them, taps work, the served explanation stays.
+  const releaseExplain = await gate('**/data/explain.json')
+  await p.goto(`${URL}frage/21`)
+  await p.waitForFunction(() => !document.querySelector('#app[data-prerendered]'))
+  await p.click('.question .mark-toggle')
+  check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true' && await p.locator('.explain').count() === 1
+    && (await p.title()).startsWith('Frage 21:'), 'a prerendered question answers taps before its explanations have loaded, and keeps the explanation')
+  await releaseExplain()
+  await settle()
+  check(await p.locator('.explain').count() === 1 && await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true',
+    '… and once they arrive the page is the app\'s, Merken kept')
+
+  // /katalog?… is the app's catalog: the served full list never shows, and the catalog opens at the top.
+  const releaseQuestions = await gate('**/data/questions.json')
+  await p.goto(`${URL}katalog?suche=Wappen`, { waitUntil: 'domcontentloaded' })
+  check(await p.locator('#app h1').isHidden(), 'a cold /katalog?suche=… does not flash the full list while the questions load')
+  await releaseQuestions()
+  await p.waitForSelector('#search')
+  check(await p.inputValue('#search') === 'Wappen' && await p.evaluate(() => scrollY) === 0 && await p.locator('.qlist').count() === 0,
+    '… then shows the app\'s catalog with that search, from the top')
+
+  // A Bundesland link never changes the Bundesland under an exam in progress.
+  await p.goto(URL)
+  await p.selectOption('select[data-change=setState]', 'BY')
+  await p.click('[data-action=startExam]')
+  await p.click('.answer >> nth=0')
+  await p.goto(`${URL}bundesland/hessen`)
+  await p.waitForFunction(() => !document.querySelector('#app[data-prerendered]'))
+  await p.click('.cta a.button')
+  await p.waitForSelector('.grid')
+  await settle()
+  const kept = await p.evaluate(() => new Promise(done => {
+    const open = indexedDB.open('lid')
+    open.onsuccess = () => { const get = open.result.transaction('kv').objectStore('kv').get('lid.v2'); get.onsuccess = () => done(JSON.parse(get.result).state) }
+  }))
+  check(kept === 'BY' && (await p.locator('.confirm[role=status]').innerText()).includes('Hessen'),
+    '„Mit Hessen üben“ during a Bayern exam keeps the exam and Bayern, and says so')
+  await ctx.close()
+
+  // iPhone width: nothing scrolls sideways (long German compounds, pictures, answers).
+  const narrow = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
+  const n = await narrow.newPage()
+  for (const at of ['bundesland/thueringen', 'frage/th-9', 'frage/128', 'en/question/150', 'en/question/55', 'en/state/schleswig-holstein']) {
+    await n.goto(`${URL}${at}`)
+    await n.waitForTimeout(300)
+    const width = await n.evaluate(() => document.documentElement.scrollWidth)
+    check(width <= 390, `/${at} fits a 390px phone (scrollWidth ${width})`)
+  }
+  await n.goto(`${URL}en/question/21`)
+  const behind = await n.evaluate(() => getComputedStyle(document.querySelector('ol.answers.pictures img')).backgroundColor)
+  check(behind !== 'rgba(0, 0, 0, 0)', `dark mode: English picture answers sit on a light ground (${behind})`)
+  await narrow.close()
+}
+
 check(errors.length === 0, `no console errors ${errors.length ? JSON.stringify(errors) : ''}`)
 await browser.close()
+server?.close()

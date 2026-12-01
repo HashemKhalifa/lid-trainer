@@ -1,11 +1,11 @@
 import './style.css'
 import { Effect, Schema } from 'effect'
 import { type Action, update } from './domain/app'
-import { decodeCatalog, decodeTranslations } from './domain/catalog'
+import { decodeCatalog, decodeExplanations, decodeTranslations } from './domain/catalog'
 import { swipeAction } from './domain/nav'
-import { type Route, type Screen, formatRoute, parseRoute, routeOf } from './domain/route'
-import type { AppState, Choice, Session } from './domain/model'
-import { StateCode } from './domain/model'
+import { type Route, type Screen, appOwns, formatRoute, landOf, parseRoute, routeOf } from './domain/route'
+import type { AppState, Choice, Explanation, Session } from './domain/model'
+import { STATES, StateCode } from './domain/model'
 import { type CatalogFilter, PRACTICE_SIZE, composeExam, learnQueue, poolFor, smartPick, statePractice, statusOf } from './domain/rules'
 import { jumpTarget } from './domain/search'
 import { Store, deviceLayer, exportBackup, importBackup } from './services/Store'
@@ -64,6 +64,14 @@ const loadCatalog = Effect.all([
   })),
 )
 
+// Explanations (data/explain.json) are only shown on a question's own page, so they load when one opens, never
+// before the app starts. Null when they could not be loaded: the page then shows the question without them.
+const loadExplain = getJson('data/explain.json').pipe(
+  Effect.flatMap(decodeExplanations),
+  Effect.map((e): ReadonlyMap<string, Explanation> => new Map(Object.entries(e))),
+  Effect.orElseSucceed(() => null),
+)
+
 // Decoded images stay in the browser cache; each URL is fetched once.
 const prefetched = new Set<string>()
 const preload = (src: string) =>
@@ -85,6 +93,20 @@ const prefetchAhead = (s: Session, catalog: view.Catalog) =>
 
 const program = Effect.gen(function* () {
   const store = yield* Store
+  // A page the build prerendered (scripts/prerender.mjs) arrives with its content already in #app:
+  //  - "question" (/frage/21): the app draws the same view again, without animation, scroll or flash;
+  //  - "static" (/bundesland/bayern, /thema/…, the full list at /katalog): the app leaves it as served.
+  const served = $('app').dataset.prerendered
+  const servedRoute = parseRoute(location.pathname, location.search, BASE)
+  const staticHtml = served === 'static' ? $('app').innerHTML : null
+  // The page's own title belongs to the page it was served as; every other screen has the app's (see render).
+  const servedUrl = formatRoute(servedRoute, BASE)
+  const servedTitle = document.title
+  // A question page's explanation starts loading now, beside the questions, but the app does not wait for it:
+  // until it arrives the served page (which has it) stays, and taps already work.
+  let explainLoad: Promise<ReadonlyMap<string, Explanation> | null> | null = null
+  const fetchExplain = () => (explainLoad ??= Effect.runPromise(loadExplain))
+  if (servedRoute._tag === 'question') void fetchExplain()
   const catalog = yield* loadCatalog
   const reduce = update(catalog.byId)
 
@@ -108,6 +130,27 @@ const program = Effect.gen(function* () {
   /** The catalog page on screen: browse.page clamped to the pages the current search and filter have. */
   const shownPage = () => view.browsePages(state, catalog, browse).page
 
+  let explain: ReadonlyMap<string, Explanation> | null = null
+  let explainLoading = false
+  const wantExplain = () => {
+    if (explain !== null || explainLoading) return
+    explainLoading = true
+    void fetchExplain().then(loaded => {
+      explainLoading = false
+      explain = loaded
+      // A failed load may be tried again by the next question.
+      if (!loaded) explainLoad = null
+      if (loaded && screen._tag === 'question') render()
+    })
+  }
+  /** Whether the next render takes over a prerendered page rather than drawing a new screen. */
+  let hydrating = served !== undefined
+  /**
+   * The served question page (its id) while the app keeps its markup because the explanation has not arrived: the
+   * app's own drawing would leave the explanation, topic and related questions out until then.
+   */
+  let keptQuestion: string | null = null
+
   let lastCard: { readonly first: string; readonly index: number } | null = null
   // Keyboard users keep their place: after a new screen or card, focus lands on the next useful control.
   // Touch users never get programmatic focus (it would open the iOS keyboard on the catalog search).
@@ -128,9 +171,14 @@ const program = Effect.gen(function* () {
     const position = `${screen._tag}:${screen._tag === 'question' ? screen.id : ''}:${s?.ids[0] ?? ''}:${s?.index ?? ''}:${s?.result !== null}`
     const moved = position !== lastPosition
     const app = $('app')
+    const hydrate = hydrating
+    hydrating = false
+    // A served page the app keeps (a question, a static page) stays put; any other screen replaces it like a new one
+    // (e.g. /katalog?seite=3 served the full list), from the top.
+    const tookOver = hydrate && screen._tag !== 'static' && screen._tag !== 'question'
     // Only a new screen or card eases in; re-rendering the same card (an answer, a toggle) stays still.
-    // After the system's own back animation (iOS edge swipe) we don't animate a second time.
-    app.classList.toggle('enter', moved && !systemAnimated)
+    // After the system's own back animation (iOS edge swipe) we don't animate a second time, nor over a page that is already there.
+    app.classList.toggle('enter', moved && !systemAnimated && (!hydrate || tookOver))
     systemAnimated = false
     // Moving within a session slides the next card in from the side it came from, like turning a page.
     const card = s && s.result === null && screen._tag === 'main' ? { first: s.ids[0] ?? '', index: s.index } : null
@@ -144,19 +192,41 @@ const program = Effect.gen(function* () {
     const keep = !moved && keyboardUser && prev instanceof HTMLElement && app.contains(prev) && prev.dataset.action
       ? `[data-action="${CSS.escape(prev.dataset.action)}"]` + (prev.dataset.arg !== undefined ? `[data-arg="${CSS.escape(prev.dataset.arg)}"]` : ':not([data-arg])')
       : null
-    app.innerHTML =
+    if (screen._tag === 'question') wantExplain()
+    const html =
       screen._tag === 'browse' ? view.browse(state, catalog, browse, prefs)
-      : screen._tag === 'question' && asked ? view.questionPage(state, asked, catalog, prefs, screen.overCatalog)
+      : screen._tag === 'question' && asked ? view.questionPage(state, asked, catalog, prefs, screen.overCatalog, explain)
+      : screen._tag === 'static' && staticHtml !== null ? staticHtml
       : screen._tag === 'verlauf' ? view.verlauf(state)
       : s === null ? view.home(state, catalog, prefs, persisted)
       : s.result !== null ? view.result(s, catalog, prefs)
       : view.session(state, s, catalog, prefs)
+    const waiting = screen._tag === 'question' && explain === null ? screen.id : null
+    if (hydrate) {
+      delete app.dataset.prerendered
+      document.documentElement.classList.remove('app-only')
+      // The served question has its explanation; the app's drawing does not yet. Keep the page until it arrives.
+      if (waiting !== null) keptQuestion = waiting
+      // Identical markup (a first visit) keeps the served nodes: the heading and images are not painted twice.
+      // A returning visitor's page differs only in place (status, Merken), so replacing it shifts nothing.
+      else if (!sameMarkup(app, html)) app.innerHTML = html
+    } else if (keptQuestion !== null && screen._tag === 'question' && screen.id === keptQuestion) {
+      // Still the served page: a tap before the explanation came (Merken, EN) redraws only the card.
+      if (waiting !== null) replaceCard(app, html)
+      else {
+        keptQuestion = null
+        if (!sameMarkup(app, html)) app.innerHTML = html
+      }
+    } else {
+      keptQuestion = null
+      app.innerHTML = html
+    }
     $('confirm').innerHTML = ''
     dialogLayer = false
     // The crawlable "Über diese App" text belongs to the home screen only.
     const about = document.getElementById('about')
     if (about) about.hidden = !(screen._tag === 'main' && s === null)
-    if (moved) {
+    if (moved && (!hydrate || tookOver)) {
       scrollTo(0, 0)
       positionChangedAt = performance.now()
       if (keyboardUser) focusBest(app)
@@ -165,6 +235,9 @@ const program = Effect.gen(function* () {
     updateClock()
     if (s && s.result === null) Effect.runFork(prefetchAhead(s, catalog))
     syncHistory()
+    // After the sync, so a bookmark or a home-screen icon made now gets the title of what is on screen. (urlNow, not
+    // location: a closing layer rewrites the URL only after its popstate.) Canonical and robots stay as served.
+    document.title = urlNow() === servedUrl ? servedTitle : view.APP_TITLE
   }
 
   // ---- Back navigation ----
@@ -336,6 +409,7 @@ const program = Effect.gen(function* () {
     const s = state.session
     if (s?.mode === mode && s.result === null && index !== null) set({ type: 'goto', index })
   }
+  const isServed = (route: Route) => staticHtml !== null && formatRoute(route, BASE) === formatRoute(servedRoute, BASE)
   function applyRoute(route: Route, at: number) {
     switch (route._tag) {
       case 'home':
@@ -344,6 +418,12 @@ const program = Effect.gen(function* () {
         screen = MAIN
         return
       case 'catalog':
+        // A visitor's first look at /katalog (no search, no app entry yet) is the full prerendered list; the app's
+        // own catalog takes over from its button, and for any /katalog?… or a reload of an app entry.
+        if (at === 0 && isServed(route) && formatRoute(route, BASE) === formatRoute({ _tag: 'catalog', query: '', filter: 'all', page: 0 }, BASE)) {
+          screen = { _tag: 'static', route }
+          return
+        }
         screen = BROWSE
         // A page past the end (?seite=999) shows the last page; keep the page that is shown, so the URL and page turns agree.
         browse = { query: route.query, filter: route.filter, page: route.page }
@@ -351,6 +431,11 @@ const program = Effect.gen(function* () {
         return
       case 'verlauf':
         screen = { _tag: 'verlauf' }
+        return
+      case 'state':
+      case 'topic':
+        // Only this page's own document has its content; elsewhere (the offline shell) the main screen stands in.
+        screen = isServed(route) ? { _tag: 'static', route } : MAIN
         return
       case 'question':
         // Over the catalog when it was opened from there: forward from the list, or a reload of that deeper entry.
@@ -505,6 +590,8 @@ const program = Effect.gen(function* () {
   let zoomSwiped = 0
 
   document.addEventListener('click', e => {
+    // Plain links (a question page's previous/next, the Bundesland and topic pages) load that page, as on any website.
+    if ((e.target as HTMLElement).closest('a[href]:not([data-action])')) return
     // In-app links (catalog → /frage/21) are routed here; with a modifier key the browser opens them as usual.
     const link = (e.target as HTMLElement).closest('a[data-action]')
     if (link) {
@@ -640,9 +727,17 @@ const program = Effect.gen(function* () {
   }, 1000)
 
   // The URL decides what opens: /katalog?seite=2, /frage/by-3, /lernen/57 after a reload, and so on.
-  const arrived = parseRoute(location.pathname, location.search, BASE)
+  const arrived = servedRoute
+  // "Mit Bayern üben" on a Bundesland page links to /?land=by: that tap chooses the state; the sync then writes /.
+  // Never under a session that is still running (an exam drawn for another state): that comes back first, and says so.
+  const land = arrived._tag === 'home' ? landOf(location.search) : null
+  const busy = state.session !== null && state.session.result === null
+  if (land && !busy) set({ type: 'setState', state: land })
   applyRoute(arrived, depth)
   render()
+  if (land && busy && land !== state.state) {
+    confirm(view.notice(`Du bist mitten in einer Sitzung. ${STATES[land]} kannst du danach auf der Startseite wählen.`))
+  }
   // Back onto the home entry below a view (e.g. after reloading mid-session): close the view. A depth-0 entry
   // whose URL names a view is an untapped cold deep link (forward/back onto it after an eviction); keep what it names.
   const arrival = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
@@ -657,7 +752,27 @@ const program = Effect.gen(function* () {
     }, () => {})
 })
 
-Effect.runPromise(program.pipe(Effect.provide(deviceLayer({ legacy: localStorage })))).catch(error => {
+/** Swaps only the question card of the page in `el` for the one in `html` (the rest of a served page stays). */
+const replaceCard = (el: HTMLElement, html: string) => {
+  const probe = document.createElement('template')
+  probe.innerHTML = html
+  const fresh = probe.content.querySelector('article.question')
+  const old = el.querySelector('article.question')
+  if (fresh && old) old.replaceWith(fresh)
+  else el.innerHTML = html
+}
+
+/** Whether `html` is what the element already shows, as the browser would serialise both. */
+const sameMarkup = (el: HTMLElement, html: string) => {
+  const probe = document.createElement('template')
+  probe.innerHTML = html
+  return probe.innerHTML === el.innerHTML
+}
+
+// The English pages (en/) are static; the app never claims them, even where a dev server would serve it there.
+if (appOwns(location.pathname, BASE)) Effect.runPromise(program.pipe(Effect.provide(deviceLayer({ legacy: localStorage })))).catch(error => {
+  // Visible even where the served page was hidden for the app (katalog.html's app-only).
+  delete $('app').dataset.prerendered
   $('app').innerHTML = `<p class="center">Fragen konnten nicht geladen werden. Bitte neu laden.</p>`
   console.error(error)
 })

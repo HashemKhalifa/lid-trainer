@@ -4,8 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 pnpm test
 pnpm build
-# Deep links (/frage/21, /katalog) need the shell copies that `pnpm build` writes (see vite.config.ts).
-test -f dist/404.html && test -f dist/katalog.html
+# Deep links (/frage/21, /katalog) need the pages that `pnpm build` prerenders (scripts/prerender.mjs).
+test -f dist/404.html && test -f dist/katalog.html && test -f dist/frage/21.html
+node scripts/seo-check.mjs
 touch dist/.nojekyll
 remote=$(git remote get-url origin)
 name=$(git config user.name)

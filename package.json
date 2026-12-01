@@ -4,9 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/image-sizes.mjs && tsc --noEmit && vite build && node scripts/prerender.mjs",
     "preview": "vite preview --host",
     "test": "vitest run",
+    "serve": "node scripts/pages-server.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "seo-check": "node scripts/seo-check.mjs",
     "data": "python3 scripts/fetch_data.py",
     "deploy": "sh scripts/deploy.sh"
   },

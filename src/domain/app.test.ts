@@ -62,6 +62,17 @@ describe('exam session', () => {
     expect(s.exams).toEqual([{ date: 5, score: 1, total: 3, state: 'BY' }])
   })
 
+  it('records the Bundesland the exam was drawn for, even if the chosen one changed meanwhile', () => {
+    const he: Question = { ...q('HE-01'), state: 'HE' }
+    const withState = update(new Map([...byId, [he.id, he]]))
+    const s = [
+      { type: 'start', mode: 'exam', ids: ['q1', 'HE-01', 'q2'], now: 0 },
+      { type: 'setState', state: 'BY' },
+      { type: 'finish', now: 5 },
+    ].reduce((st: AppState, a) => withState(st, a as Action), { ...initialState, state: 'HE' })
+    expect(s.exams[0]?.state).toBe('HE')
+  })
+
   it('submits itself when the 60 minutes run out, and not before', () => {
     const running = run([exam, { type: 'tick', now: 60 * MIN - 1 }])
     expect(running.session?.result).toBeNull()

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from './model'
-import { type Route, formatRoute, idOfSlug, parseRoute, routeOf, slugOf } from './route'
+import { STATES } from './model'
+import { type Route, TOPICS, appOwns, formatRoute, idOfSlug, landOf, parseRoute, routeOf, slugOf, slugify, stateOfSlug, stateSlug, topicOfSlug, topicSlug } from './route'
 
 const BASE = '/lid-trainer/'
 const parse = (path: string, search = '') => parseRoute(path, search, BASE)
@@ -32,6 +33,45 @@ describe('question slugs: general → number, state → <code>-<n>', () => {
       expect(idOfSlug(slug), slug).toBeNull()
     }
     expect(slugOf('nonsense')).toBeNull()
+  })
+})
+
+describe('state and topic slugs: lowercase, umlauts spelled out, words joined by hyphens', () => {
+  it('slugifies German names', () => {
+    expect(slugify('Baden-Württemberg')).toBe('baden-wuerttemberg')
+    expect(slugify('Thüringen')).toBe('thueringen')
+    expect(slugify('Grundrechte & Verfassung')).toBe('grundrechte-verfassung')
+    expect(slugify('  Straße, Öl und Äpfel ')).toBe('strasse-oel-und-aepfel')
+  })
+
+  it('has a slug for each of the 16 states, and back', () => {
+    expect(Object.keys(STATES).map(code => stateSlug(code as keyof typeof STATES))).toEqual([
+      'baden-wuerttemberg', 'bayern', 'berlin', 'brandenburg', 'bremen', 'hamburg', 'hessen', 'mecklenburg-vorpommern',
+      'niedersachsen', 'nordrhein-westfalen', 'rheinland-pfalz', 'saarland', 'sachsen', 'sachsen-anhalt', 'schleswig-holstein', 'thueringen',
+    ])
+    for (const code of Object.keys(STATES)) expect(stateOfSlug(stateSlug(code as keyof typeof STATES))).toBe(code)
+    expect(stateOfSlug('BAYERN')).toBe('BY')
+    expect(stateOfSlug('bavaria')).toBeNull()
+    expect(stateOfSlug('by')).toBeNull()
+  })
+
+  it('has a slug for each topic, and back', () => {
+    expect(TOPICS.map(topicSlug)).toEqual([
+      'grundrechte-verfassung', 'staat-politik', 'wahlen-parteien', 'recht-alltag', 'geschichte', 'europa-welt', 'gesellschaft-familie',
+    ])
+    for (const t of TOPICS) expect(topicOfSlug(topicSlug(t))).toBe(t)
+    expect(topicOfSlug('bundesland')).toBeNull()
+  })
+})
+
+describe('?land=: a link that chooses the Bundesland', () => {
+  it('reads a state code, case-insensitively', () => {
+    expect(landOf('?land=by')).toBe('BY')
+    expect(landOf('?land=NW&x=1')).toBe('NW')
+  })
+
+  it('ignores anything else', () => {
+    for (const search of ['', '?land=', '?land=xx', '?land=bayern', '?lands=by']) expect(landOf(search), search).toBeNull()
   })
 })
 
@@ -97,6 +137,15 @@ describe('parseRoute', () => {
     expect(parse('/lid-trainer/verlauf')).toEqual({ _tag: 'verlauf' })
   })
 
+  it('reads the static Bundesland and topic pages', () => {
+    expect(parse('/lid-trainer/bundesland/bayern')).toEqual({ _tag: 'state', code: 'BY' })
+    expect(parse('/lid-trainer/bundesland/baden-wuerttemberg/')).toEqual({ _tag: 'state', code: 'BW' })
+    expect(parse('/lid-trainer/thema/europa-welt')).toEqual({ _tag: 'topic', topic: 'Europa & Welt' })
+    for (const path of ['/lid-trainer/bundesland', '/lid-trainer/bundesland/by', '/lid-trainer/bundesland/bayern/1', '/lid-trainer/thema/xyz', '/lid-trainer/thema']) {
+      expect(parse(path), path).toEqual(HOME)
+    }
+  })
+
   it('anything else is home', () => {
     for (const path of ['/lid-trainer/xyz', '/lid-trainer/katalog/2', '/lid-trainer/frage/21/22', '/elsewhere/katalog', '/', '/lid-trainer/%E0%A4%A', '/lid-trainer/verlauf/1']) {
       expect(parse(path), path).toEqual(HOME)
@@ -140,6 +189,7 @@ describe('formatRoute', () => {
       { _tag: 'practice', index: null }, { _tag: 'practice', index: 19 },
       { _tag: 'exam', index: null }, { _tag: 'exam', index: 32 },
       { _tag: 'result', mode: 'learn' }, { _tag: 'result', mode: 'practice' }, { _tag: 'result', mode: 'exam' },
+      { _tag: 'state', code: 'TH' }, { _tag: 'state', code: 'MV' }, { _tag: 'topic', topic: 'Grundrechte & Verfassung' },
     ]
     for (const r of routes) expect(roundTrip(r), JSON.stringify(r)).toEqual(r)
   })
@@ -172,5 +222,21 @@ describe('routeOf: the URL is a projection of what is on screen', () => {
       .toEqual({ _tag: 'catalog', query: 'x', filter: 'new', page: 2 })
     expect(routeOf({ _tag: 'question', id: 'BY-03', overCatalog: true }, browse, s)).toEqual({ _tag: 'question', id: 'BY-03' })
     expect(routeOf({ _tag: 'verlauf' }, browse, s)).toEqual({ _tag: 'verlauf' })
+  })
+
+  it('a prerendered page left in place keeps the route it was opened at', () => {
+    const r: Route = { _tag: 'state', code: 'BY' }
+    expect(routeOf({ _tag: 'static', route: r }, browse, session({}))).toEqual(r)
+  })
+})
+
+describe('the English pages are not the app\'s', () => {
+  it('owns every path below the root except en/ (static English pages, no app bundle)', () => {
+    for (const path of ['/lid-trainer/', '/lid-trainer', '/lid-trainer/frage/21', '/lid-trainer/katalog', '/lid-trainer/entdecken']) {
+      expect(appOwns(path, BASE), path).toBe(true)
+    }
+    for (const path of ['/lid-trainer/en', '/lid-trainer/en/', '/lid-trainer/en/question/21', '/lid-trainer/EN/catalog', '/lid-trainer/en/index.html']) {
+      expect(appOwns(path, BASE), path).toBe(false)
+    }
   })
 })

@@ -1,11 +1,14 @@
 // Screenshots of the production build with a realistic study state, for the README and for design review.
-// Usage: pnpm build && pnpm preview --port 4173 &  node scripts/screens.mjs <dir> [--readme]
-//   <dir>      home, catalog, verlauf and a learn card at 430x932 (light, dark) and 1280x800 (light)
-//   --readme   also writes docs/screenshots/{light,dark}-{home,learn,practice,exam}.png (430x932 at 2x)
+// Usage: pnpm build && node scripts/screens.mjs <dir> [--readme]
+//   <dir>      home, catalog, verlauf, a question page and a learn card at 430x932 (light, dark) and 1280x800 (light)
+//   --readme   also writes docs/screenshots/{light,dark}-{home,question,catalog,learn,practice,exam}.png (430x932 at 2x)
+// Serves dist/ itself like GitHub Pages (scripts/pages-server.mjs); URL=http://… uses a server of your own instead.
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { startPagesServer } from './pages-server.mjs'
 
-const URL = process.env.URL ?? 'http://localhost:4173/lid-trainer/'
+const server = process.env.URL ? null : await startPagesServer(0)
+const URL = process.env.URL ?? `http://localhost:${server.address().port}/lid-trainer/`
 const dir = process.argv[2]
 const readme = process.argv.includes('--readme')
 if (!dir) throw new Error('usage: node scripts/screens.mjs <dir> [--readme]')
@@ -75,6 +78,8 @@ for (const v of [
   await shot('catalog')
   await go(p, 'verlauf', '.chart')
   await shot('verlauf')
+  await go(p, 'frage/21', '#app[data-screen] .question')
+  await shot('question')
   await go(p, 'lernen/21', '.question')
   await shot('learn')
   await ctx.close()
@@ -86,6 +91,15 @@ if (readme) {
     const shot = name => p.screenshot({ path: `docs/screenshots/${scheme}-${name}.png` })
     await p.waitForTimeout(400)
     await shot('home')
+    // The question page as a visitor from a search meets it (prerendered, then taken over by the app).
+    await go(p, 'frage/21', '#app[data-screen] .question')
+    await shot('question')
+    // The app's catalog, opened from the button on the served /katalog list.
+    await go(p, 'katalog', '[data-action=browse]')
+    await p.click('[data-action=browse]')
+    await p.waitForSelector('#list .question')
+    await p.waitForTimeout(400)
+    await shot('catalog')
     await go(p, 'lernen/21', '.question')
     if (await p.locator('.en-toggle.on').count() === 0) await p.click('.en-toggle')
     await p.waitForTimeout(300)
@@ -111,4 +125,5 @@ if (readme) {
   }
 }
 await browser.close()
+server?.close()
 console.log(`screenshots in ${dir}${readme ? ' and docs/screenshots' : ''}`)

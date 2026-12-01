@@ -1,6 +1,6 @@
 import { Option, Schema } from 'effect'
 import type { Mode, Session } from './model'
-import { StateCode } from './model'
+import { STATES, StateCode } from './model'
 import type { CatalogFilter } from './rules'
 
 /**
@@ -13,6 +13,8 @@ import type { CatalogFilter } from './rules'
  *   /ueben/3, /pruefung/12              practice / exam session; the number is the 1-based position
  *   /<lernen|ueben|pruefung>/ergebnis   the result of that session
  *   /verlauf                            exam history
+ *   /bundesland/bayern, /thema/geschichte  prerendered pages (scripts/prerender.mjs); the app leaves them in place
+ *   /?land=by                           home, choosing that Bundesland once (the link on a Bundesland page)
  *
  * Anything else parses as home. Parsing never throws: a bad parameter falls back to its default.
  */
@@ -31,6 +33,8 @@ export type Route =
   | { readonly _tag: 'exam'; readonly index: number | null }
   | { readonly _tag: 'result'; readonly mode: Mode }
   | { readonly _tag: 'verlauf' }
+  | { readonly _tag: 'state'; readonly code: StateCode }
+  | { readonly _tag: 'topic'; readonly topic: Topic }
 
 const HOME: Route = { _tag: 'home' }
 
@@ -56,6 +60,34 @@ export const idOfSlug = (slug: string): string | null => {
   const code = local[1]!.toUpperCase()
   const n = Number(local[2])
   return isStateCode(code) && n >= 1 ? `${code}-${String(n).padStart(2, '0')}` : null
+}
+
+// ---- Bundesländer and topics ↔ slugs: Baden-Württemberg ↔ baden-wuerttemberg ----
+
+/** Lowercase ASCII words joined by hyphens; umlauts spelled out (ü → ue), so URLs need no encoding. */
+export const slugify = (name: string) =>
+  name.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+export const stateSlug = (code: StateCode) => slugify(STATES[code])
+const STATE_OF_SLUG: ReadonlyMap<string, StateCode> =
+  new Map(Object.keys(STATES).filter(isStateCode).map(code => [stateSlug(code), code]))
+export const stateOfSlug = (slug: string): StateCode | null => STATE_OF_SLUG.get(slug.toLowerCase()) ?? null
+
+/** The topics of the general questions, as named in data/explain.json (state questions have the topic "Bundesland"). */
+export const TOPICS = [
+  'Grundrechte & Verfassung', 'Staat & Politik', 'Wahlen & Parteien', 'Recht & Alltag', 'Geschichte', 'Europa & Welt', 'Gesellschaft & Familie',
+] as const
+export type Topic = typeof TOPICS[number]
+export const topicSlug = (topic: Topic) => slugify(topic)
+export const topicOfSlug = (slug: string): Topic | null => TOPICS.find(t => topicSlug(t) === slug.toLowerCase()) ?? null
+export const isTopic = (name: string): name is Topic => (TOPICS as ReadonlyArray<string>).includes(name)
+
+/** `?land=by` on home chooses that Bundesland once; anything else is no choice. */
+export const landOf = (search: string): StateCode | null => {
+  const land = new URLSearchParams(search).get('land')?.toUpperCase() ?? ''
+  return isStateCode(land) ? land : null
 }
 
 // ---- Search params, validated with Schema; anything invalid is simply the default ----
@@ -117,6 +149,15 @@ const sessionRoute = (mode: Mode, rest: ReadonlyArray<string>): Route => {
   return index === null ? HOME : { _tag: mode, index }
 }
 
+/**
+ * Whether the app may take over a page at this path. The English pages under en/ are static (they load no app
+ * bundle); should the app ever start on one (a dev server's fallback), it leaves it alone instead of reading it as home.
+ */
+export const appOwns = (pathname: string, base: string) => {
+  const segments = segmentsOf(pathname, base)
+  return segments === null || segments[0] !== 'en'
+}
+
 export const parseRoute = (pathname: string, search: string, base: string): Route => {
   const segments = segmentsOf(pathname, base)
   if (segments === null) return HOME
@@ -125,6 +166,15 @@ export const parseRoute = (pathname: string, search: string, base: string): Rout
   if (head === undefined || head === 'index') return HOME
   if (head === 'katalog') return rest.length ? HOME : catalogOf(search)
   if (head === 'verlauf') return rest.length ? HOME : { _tag: 'verlauf' }
+  if (head === 'bundesland' || head === 'thema') {
+    if (rest.length !== 1) return HOME
+    if (head === 'thema') {
+      const topic = topicOfSlug(rest[0]!)
+      return topic ? { _tag: 'topic', topic } : HOME
+    }
+    const code = stateOfSlug(rest[0]!)
+    return code ? { _tag: 'state', code } : HOME
+  }
   if (head === 'frage') {
     const id = rest.length === 1 ? idOfSlug(rest[0]!) : null
     return id ? { _tag: 'question', id } : HOME
@@ -137,6 +187,8 @@ const pathOf = (r: Route): string => {
   switch (r._tag) {
     case 'home': return ''
     case 'verlauf': return 'verlauf'
+    case 'state': return `bundesland/${stateSlug(r.code)}`
+    case 'topic': return `thema/${topicSlug(r.topic)}`
     case 'question': return `frage/${slugOf(r.id) ?? ''}`
     case 'result': return `${MODE_SLUG[r.mode]}/ergebnis`
     case 'learn': {
@@ -168,6 +220,8 @@ export type Screen =
   /** `overCatalog`: opened from the catalog, so it is one layer above it (back returns to the list). */
   | { readonly _tag: 'question'; readonly id: string; readonly overCatalog: boolean }
   | { readonly _tag: 'verlauf' }
+  /** A prerendered page (a Bundesland, a topic, the full catalog) that the app leaves as it was served. */
+  | { readonly _tag: 'static'; readonly route: Route }
 
 export interface CatalogView {
   readonly query: string
@@ -181,6 +235,7 @@ export const routeOf = (screen: Screen, browse: CatalogView, session: Session | 
     case 'browse': return { _tag: 'catalog', query: browse.query, filter: browse.filter, page: browse.page }
     case 'question': return { _tag: 'question', id: screen.id }
     case 'verlauf': return { _tag: 'verlauf' }
+    case 'static': return screen.route
     case 'main': break
   }
   if (session === null) return HOME

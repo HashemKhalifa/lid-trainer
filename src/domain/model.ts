@@ -33,6 +33,12 @@ export type Translation = typeof Translation.Type
 export const Translations = Schema.Record(Schema.String, Translation)
 export type Translations = typeof Translations.Type
 
+/** Our own short explanation of a question's answer (data/explain.json), in German and English. */
+export const Explanation = Schema.Struct({ topic: Schema.String, de: Schema.String, en: Schema.String })
+export type Explanation = typeof Explanation.Type
+export const Explanations = Schema.Record(Schema.String, Explanation)
+export type Explanations = typeof Explanations.Type
+
 export const Catalog = Schema.Struct({ version: Schema.String, questions: Schema.Array(Question) })
 export type Catalog = typeof Catalog.Type
 
