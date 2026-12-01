@@ -180,6 +180,16 @@ await en.close()
 
 // Images at full quality, zoom.
 await page.click('[data-action=browse]')
+// Long lists come in pages with arrows; a search starts again at page one.
+check((await page.locator('#list .count').innerText()).includes('1–50'), 'the catalog shows the first 50 questions')
+check(await page.locator('#list .pager').count() === 2 && await page.locator('.pager [aria-label="Vorherige Seite"]').first().isDisabled(), 'pager arrows top and bottom, back disabled on page one')
+const firstQ = await page.locator('#list h3').first().innerText()
+await page.locator('#list > .pager [aria-label="Nächste Seite"]').click()
+check((await page.locator('#list .count').innerText()).includes('51–100') && await page.locator('#list h3').first().innerText() !== firstQ, 'the next arrow shows the next 50')
+check(await page.evaluate(() => document.querySelector('#list').getBoundingClientRect().top >= 0), 'the new page starts in view')
+await page.locator('.list-head [aria-label="Vorherige Seite"]').click()
+check(await page.locator('#list h3').first().innerText() === firstQ, 'the back arrow returns to page one')
+check(!(await page.locator('#list').innerText()).includes('weitere'), 'no more "narrow the search" dead end')
 await page.fill('#search', 'Wappen')
 await page.waitForFunction(() => [...document.querySelectorAll('#list img')].every(i => i.complete && i.naturalWidth > 0))
 check(await page.locator('#list img').count() >= 8, 'coat-of-arms images load in the catalog')

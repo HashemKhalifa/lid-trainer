@@ -86,7 +86,7 @@ const program = Effect.gen(function* () {
   if (state.session && !state.session.ids.every(id => catalog.byId.has(id))) state = { ...state, session: null }
 
   let screen: 'main' | 'browse' = 'main'
-  let browse: view.BrowseState = { query: '', filter: 'all' }
+  let browse: view.BrowseState = { query: '', filter: 'all', page: 0 }
   let prefs = loadPrefs()
   applyTheme(prefs.theme)
   let lastPosition = ''
@@ -258,7 +258,8 @@ const program = Effect.gen(function* () {
     },
     leaveNow: () => dispatch({ type: 'leave' }),
     browse: () => { screen = 'browse'; render() },
-    filter: arg => { browse = { ...browse, filter: arg as Status | 'all' }; render() },
+    filter: arg => { browse = { ...browse, filter: arg as Status | 'all', page: 0 }; render() },
+    page: arg => turnPage(Number(arg)),
     toggleEn: () => { prefs = { ...prefs, en: !prefs.en }; savePrefs(prefs); render() },
     setTheme: arg => {
       if (arg !== 'system' && arg !== 'light' && arg !== 'dark') return
@@ -365,9 +366,28 @@ const program = Effect.gen(function* () {
   document.addEventListener('input', e => {
     const el = e.target as HTMLInputElement
     if (el.dataset.input !== 'search') return
-    browse = { ...browse, query: el.value }
+    browse = { ...browse, query: el.value, page: 0 }
     $('list').innerHTML = view.browseList(state, catalog, browse, prefs)
   })
+
+  // Catalog pages: only the list is redrawn; the top of the new page comes into view.
+  const turnPage = (to: number) => {
+    const { page, pages } = view.browsePages(state, catalog, { ...browse, page: to })
+    if (page === browse.page) return
+    const back = page < browse.page
+    browse = { ...browse, page }
+    const list = $('list')
+    list.innerHTML = view.browseList(state, catalog, browse, prefs)
+    // Below the sticky top bar, not under it.
+    const bar = $('app').querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+    const top = list.getBoundingClientRect().top
+    if (top < bar) scrollTo({ top: scrollY + top - bar - 8 })
+    if (keyboardUser) {
+      const btns = list.querySelectorAll<HTMLButtonElement>('.pager button')
+      const want = back && page > 0 ? btns[0] : !back && page < pages - 1 ? btns[1] : btns[back ? 1 : 0]
+      want?.focus({ preventScroll: true })
+    }
+  }
 
   // Desktop: 1–4 (or A–D) answer, ← → move between cards like a swipe, Enter goes on, Esc closes.
   document.addEventListener('keydown', e => {
@@ -377,6 +397,11 @@ const program = Effect.gen(function* () {
       else if ($('confirm').innerHTML) confirm('')
       else if (inView() && !(e.target as HTMLElement).matches('input')) actions.leave!(undefined)
       return
+    }
+    if (screen === 'browse' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(e.target as HTMLElement).matches('input, select')
+      && zoom.hidden) {
+      e.preventDefault()
+      return turnPage(browse.page + (e.key === 'ArrowRight' ? 1 : -1))
     }
     const s = state.session
     if (!s || s.result !== null || screen !== 'main' || !zoom.hidden || $('confirm').innerHTML) return

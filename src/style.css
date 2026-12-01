@@ -436,3 +436,15 @@ input[type=search]::-webkit-search-cancel-button {
   -webkit-appearance: none; appearance: none; width: 14px; height: 14px; cursor: pointer; background: currentColor; opacity: .45;
   -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6.5 6.5l11 11M17.5 6.5l-11 11' stroke='black' stroke-width='2.4' stroke-linecap='round'/></svg>") center / contain no-repeat;
 }
+
+/* Catalog pages */
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.list-head .count { margin: 0 2px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.pager span { font-variant-numeric: tabular-nums; }
+.pager button { width: 40px; height: 40px; min-height: 0; min-width: 0; aspect-ratio: 1; padding: 0; border-radius: 50%;
+  display: inline-grid; place-items: center; background: transparent; }
+.pager button:disabled { opacity: .3; }
+#list > .pager { margin: 8px 0 4px; }
+#list > .pager button { width: 48px; height: 48px; }
+.list-head .pager span { display: none; }

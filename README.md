@@ -43,6 +43,7 @@ pnpm build && pnpm preview --port 4173 & node scripts/smoke.mjs   # end-to-end i
 - **Touch:** swipe a card left for the next question and right for the previous one. Swipe in from the left edge (or use Android's back gesture) to close a session or the catalog, and swipe a zoomed picture down to put it away. The buttons keep working too.
 - **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>Esc</kbd> closes. The browser's back button closes views as well.
 
+- **Catalog:** 50 questions per page, with ‹ › arrows above and below the list (or <kbd>←</kbd> <kbd>→</kbd> on desktop). Searching or filtering starts again at page one.
 It works on phones in portrait and landscape, on tablets and in desktop browsers.
 
 ## Appearance

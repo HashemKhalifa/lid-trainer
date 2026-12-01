@@ -40,3 +40,11 @@ export const classifySwipe = ({ dx, dy, ms, width }: Drag): Direction | null => 
   if (!far && !flick) return null
   return dx > 0 ? 'prev' : 'next'
 }
+
+/** One page of a long list. The page is clamped, so a shrinking list (a narrower search) never shows an empty page. */
+export const paginate = (total: number, page: number, size: number) => {
+  const pages = Math.max(1, Math.ceil(total / size))
+  const current = Math.min(Math.max(0, page), pages - 1)
+  const start = current * size
+  return { page: current, pages, start, end: Math.min(total, start + size) }
+}

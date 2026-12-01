@@ -1,6 +1,7 @@
 import type { AppState, Choice, Question, Session, Translation } from '../domain/model'
 import { STATES } from '../domain/model'
 import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type Status, poolFor, statusOf, verdict } from '../domain/rules'
+import { paginate } from '../domain/nav'
 
 export interface Catalog {
   readonly questions: ReadonlyArray<Question>
@@ -12,6 +13,7 @@ export interface Catalog {
 export interface BrowseState {
   readonly query: string
   readonly filter: 'all' | Status
+  readonly page: number
 }
 
 /** Per-device display preferences. Kept out of AppState: they say nothing about what you know. */
@@ -263,7 +265,7 @@ export const result = (s: Session, catalog: Catalog, prefs: Prefs) => {
     ${wrong.length ? `<h2 class="section-title">Fehler <span class="muted">${wrong.length}</span></h2>${review}` : '<p class="center muted note">Alles richtig.</p>'}`
 }
 
-const BROWSE_LIMIT = 100
+const PAGE_SIZE = 50
 
 const filterBrowse = (state: AppState, catalog: Catalog, b: BrowseState) => {
   const needle = b.query.trim().toLowerCase()
@@ -273,15 +275,27 @@ const filterBrowse = (state: AppState, catalog: Catalog, b: BrowseState) => {
   return list
 }
 
+const pager = (page: number, pages: number) => pages < 2 ? '' : `
+  <nav class="pager" aria-label="Seiten">
+    <button ${act('page', String(page - 1))} aria-label="Vorherige Seite" ${page === 0 ? 'disabled' : ''}>${icon('back')}</button>
+    <span class="muted small">Seite ${page + 1} von ${pages}</span>
+    <button ${act('page', String(page + 1))} aria-label="Nächste Seite" ${page === pages - 1 ? 'disabled' : ''}>${icon('forward')}</button>
+  </nav>`
+
 /** Only the result list, so typing in the search box never replaces the input (keeps the iOS keyboard open). */
 export const browseList = (state: AppState, catalog: Catalog, b: BrowseState, prefs: Prefs) => {
   const list = filterBrowse(state, catalog, b)
-  const shown = list.slice(0, BROWSE_LIMIT)
-  return `<p class="muted small count">${plural(list.length, 'Frage', 'Fragen')}</p>
-    ${shown.map(q => card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null },
+  const { page, pages, start, end } = paginate(list.length, b.page, PAGE_SIZE)
+  const range = pages > 1 ? ` · ${start + 1}–${end}` : ''
+  return `<div class="list-head"><p class="muted small count">${plural(list.length, 'Frage', 'Fragen')}${range}</p>${pager(page, pages)}</div>
+    ${list.slice(start, end).map(q => card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null },
       { heading: 'h3', en: catalog.en.get(q.id), prefs, toggle: false })).join('')}
-    ${list.length > shown.length ? `<p class="muted center">… ${list.length - shown.length} weitere. Suche eingrenzen.</p>` : ''}`
+    ${pager(page, pages)}`
 }
+
+/** How many pages the catalog has right now, so the arrow keys can stop at the ends. */
+export const browsePages = (state: AppState, catalog: Catalog, b: BrowseState) =>
+  paginate(filterBrowse(state, catalog, b).length, b.page, PAGE_SIZE)
 
 export const browse = (state: AppState, catalog: Catalog, b: BrowseState, prefs: Prefs) => {
   const filters = (['all', 'weak', 'new', 'learning', 'mastered'] as const).map(f =>

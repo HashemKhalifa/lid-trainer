@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from './model'
-import { classifySwipe, swipeAction } from './nav'
+import { classifySwipe, paginate, swipeAction } from './nav'
 
 const session = (over: Partial<Session> = {}): Session => ({
   mode: 'learn', ids: ['a', 'b', 'c'], index: 1, picks: [null, null, null], deadline: null, result: null, ...over,
@@ -59,5 +59,21 @@ describe('classifySwipe: turning a finished drag into an intent', () => {
   it('a tap is nothing', () => {
     expect(drag(0, 0, 50)).toBeNull()
     expect(drag(4, 3, 50)).toBeNull()
+  })
+})
+
+describe('paginate: the catalog in pages', () => {
+  it('splits a list into pages of the given size', () => {
+    expect(paginate(310, 0, 50)).toEqual({ page: 0, pages: 7, start: 0, end: 50 })
+    expect(paginate(310, 6, 50)).toEqual({ page: 6, pages: 7, start: 300, end: 310 })
+  })
+
+  it('clamps a page past either end', () => {
+    expect(paginate(310, 9, 50).page).toBe(6)
+    expect(paginate(310, -1, 50).page).toBe(0)
+  })
+
+  it('an empty list is one empty page', () => {
+    expect(paginate(0, 3, 50)).toEqual({ page: 0, pages: 1, start: 0, end: 0 })
   })
 })
