@@ -38,6 +38,13 @@ pnpm test         # domain, storage and catalogue tests
 pnpm build && pnpm preview --port 4173 & node scripts/smoke.mjs   # end-to-end in Chrome
 ```
 
+## Moving around
+
+- **Touch:** swipe a card left for the next question and right for the previous one. Swipe in from the left edge (or use Android's back gesture) to close a session or the catalog, and swipe a zoomed picture down to put it away. The buttons keep working too.
+- **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>Esc</kbd> closes. The browser's back button closes views as well.
+
+It works on phones in portrait and landscape, on tablets and in desktop browsers.
+
 ## Appearance
 
 Use the three icons at the top right of the home screen: **Automatisch** (follows the iPhone's light/dark setting), **Hell** or **Dunkel**. The app remembers your choice.

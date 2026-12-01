@@ -170,6 +170,10 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
     <footer class="muted small">Offizieller BAMF-Fragenkatalog.<br>Bestanden ab ${EXAM.passLiD}/33, Einbürgerung ab ${EXAM.passCitizenship}/33.</footer>`
 }
 
+/** One quiet line of keyboard shortcuts. CSS shows it only where there is a mouse (and so a keyboard). */
+const keys = (...parts: ReadonlyArray<string>) =>
+  `<p class="kbd-hint small center">${parts.join(' · ')}<span> · <kbd>Esc</kbd> schließen</span></p>`
+
 /** Sticky top bar with a hairline that fills as you go. `done` is a share from 0 to 1. */
 const topbar = (title: string, right: string, done: number) =>
   `<div class="topbar"><button class="link" ${act('leave')} aria-label="Schließen">${icon('close')}</button>
@@ -192,6 +196,7 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     return `${topbar('Lernen', `${at} / ${total}`, at / total)}
       ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs })}
       <p class="muted small center tip">Lies Frage und Lösung einmal laut. Der Fortschritt wird gespeichert.</p>
+      ${keys('<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück')}
       <div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Fertig' : 'Weiter'}</button></div>`
   }
 
@@ -201,16 +206,18 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     const answered = chosen === null ? s.index : s.index + 1
     return `${topbar('Üben', `<span class="tally" aria-label="${correct} richtig">${icon('check')}${correct}</span>${s.index + 1} / ${s.ids.length}`, answered / s.ids.length)}
       ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs })}
+      ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück')}
       ${chosen === null ? '' : `<div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Ergebnis' : 'Weiter'}</button></div>`}`
   }
 
   // The exam stays German only, like the real test.
   const answered = s.picks.filter(p => p !== null).length
   const grid = s.ids.map((_, i) =>
-    `<button class="${i === s.index ? 'here' : ''} ${s.picks[i] != null ? 'done' : ''}" ${act('goto', i)}>${i + 1}</button>`).join('')
+    `<button tabindex="-1" class="${i === s.index ? 'here' : ''} ${s.picks[i] != null ? 'done' : ''}" ${act('goto', i)} aria-label="Frage ${i + 1}${s.picks[i] != null ? ', beantwortet' : ''}"${i === s.index ? ' aria-current="step"' : ''}>${i + 1}</button>`).join('')
   return `${topbar('Prüfung', '<span id="clock"></span>', answered / s.ids.length)}
-    <div class="grid">${grid}</div>
+    <div class="grid" role="group" aria-label="Fragen">${grid}</div>
     ${card(q, `Frage ${s.index + 1} von ${s.ids.length} · ${label(q)}`, { kind: 'pick', chosen }, { prefs })}
+    ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>←</kbd> <kbd>→</kbd> blättern')}
     <div class="dock exam-dock">
       <button class="step" ${act('goto', s.index - 1)} ${s.index ? '' : 'disabled'} aria-label="Zurück">${icon('back')}</button>
       <button class="${answered === s.ids.length ? 'primary' : 'quiet'}" ${act('askSubmit')}>Abgeben · ${answered}/${s.ids.length}</button>
