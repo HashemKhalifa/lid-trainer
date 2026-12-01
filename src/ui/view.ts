@@ -44,9 +44,13 @@ const ICONS = {
   forward: 'M5 12h13.5M13 6l6 6-6 6',
   retry: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M6 3.5v3.7h3.7',
   list: 'M5 7h14M5 12h14M5 17h9',
+  // Automatisch: a circle split in half, the dark half filled in.
+  system: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM12 4v16',
+  light: 'M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7zM12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M5.5 18.5l1.6-1.6M16.9 7.1l1.6-1.6',
+  dark: 'M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z',
 } as const
 const icon = (name: keyof typeof ICONS) =>
-  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
+  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${name === 'system' ? '<path class="half" d="M12 4a8 8 0 0 0 0 16z"/>' : ''}<path d="${ICONS[name]}"/></svg>`
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 const hasPictureAnswers = (q: Question) => q.img.length === 4
@@ -134,7 +138,11 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
     `<button class="${primary ? 'primary' : ''}" ${act(name)} ${extra}><i>${mark}</i><span class="t">${title}</span><small>${hint}</small></button>`
 
   return `
-    <header class="home-head"><i class="flag" aria-hidden="true"></i><h1>Leben in Deutschland</h1>
+    <header class="home-head">
+      <div class="home-top"><i class="flag" aria-hidden="true"></i>
+      <div class="theme" role="radiogroup" aria-label="Darstellung">${THEMES.map(([value, name]) =>
+        `<button role="radio" aria-checked="${prefs.theme === value}" aria-label="${name}" title="${name}" class="${prefs.theme === value ? 'on' : ''}" ${act('setTheme', value)}>${icon(value)}</button>`).join('')}</div></div>
+      <h1>Leben in Deutschland</h1>
       <p class="muted">${pool.length} Fragen für ${state.state ? STATES[state.state] : 'dein Bundesland'}</p></header>
     <section class="card overview">
       <div class="rings">${ring(read, pool.length, 'Gelesen', 'read')}${ring(counts.mastered, pool.length, 'Sicher', 'mastered')}</div>
@@ -143,9 +151,6 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
       <p class="muted small hint">„Sicher“ heißt ${MASTERED_STREAK}× in Folge richtig.</p>
       <label class="field"><span>Bundesland</span>
         <select data-change="setState"><option value="">Bitte wählen …</option>${options}</select></label>
-      <div class="field"><span>Darstellung</span>
-        <div class="segmented" role="radiogroup" aria-label="Darstellung">${THEMES.map(([value, name]) =>
-          `<button role="radio" aria-checked="${prefs.theme === value}" class="${prefs.theme === value ? 'on' : ''}" ${act('setTheme', value)}>${name}</button>`).join('')}</div></div>
     </section>
     <section class="actions">
       ${action('startLearn', '1', 'Lernen', readAll ? 'Alles gelesen · nochmal von vorn' : `Fragen mit Lösung lesen · weiter bei&nbsp;${read + 1}`, !readAll)}

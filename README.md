@@ -40,7 +40,7 @@ pnpm build && pnpm preview --port 4173 & node scripts/smoke.mjs   # end-to-end i
 
 ## Appearance
 
-Under **Darstellung** on the home screen, pick **Automatisch** (follows the iPhone's light/dark setting), **Hell** or **Dunkel**. The app remembers your choice.
+Use the three icons at the top right of the home screen: **Automatisch** (follows the iPhone's light/dark setting), **Hell** or **Dunkel**. The app remembers your choice.
 
 ## Your progress
 
