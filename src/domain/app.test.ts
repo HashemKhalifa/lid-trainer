@@ -140,3 +140,45 @@ describe('restore from backup', () => {
     expect(s).toEqual({ ...backup, session: null })
   })
 })
+
+describe('bookmarks', () => {
+  it('starts with nothing marked', () => {
+    expect(initialState.marked).toEqual({})
+  })
+
+  it('toggleMark marks a question with the time, and a second toggle removes it', () => {
+    const once = run([{ type: 'toggleMark', id: 'q2', now: 42 }])
+    expect(once.marked).toEqual({ q2: 42 })
+    const twice = run([{ type: 'toggleMark', id: 'q2', now: 50 }], once)
+    expect(twice.marked).toEqual({})
+  })
+
+  it('works during a session without touching it, even after the session ended', () => {
+    const s = run([
+      { type: 'start', mode: 'practice', ids: ['q1'], now: 0 },
+      { type: 'choose', choice: 0, now: 1 },
+      { type: 'finish', now: 2 },
+      { type: 'toggleMark', id: 'q1', now: 3 },
+    ])
+    expect(s.marked).toEqual({ q1: 3 })
+    expect(s.session?.result).toEqual({ score: 1, total: 1 })
+  })
+
+  it('a restored backup brings its own bookmarks', () => {
+    const backup = { ...initialState, marked: { q3: 7 } }
+    const s = run([{ type: 'toggleMark', id: 'q1', now: 1 }, { type: 'restore', state: backup }])
+    expect(s.marked).toEqual({ q3: 7 })
+  })
+})
+
+describe('exam history', () => {
+  it('keeps the latest 50 exams, newest first', () => {
+    const exam = (now: number): ReadonlyArray<Action> => [
+      { type: 'start', mode: 'exam', ids: ['q1'], now },
+      { type: 'finish', now: now + 1 },
+    ]
+    const s = run(Array.from({ length: 55 }, (_, i) => exam(i * 10)).flat())
+    expect(s.exams).toHaveLength(50)
+    expect(s.exams[0]?.date).toBe(541)
+  })
+})

@@ -3,14 +3,20 @@ import { Effect, Schema } from 'effect'
 import { type Action, update } from './domain/app'
 import { decodeCatalog, decodeTranslations } from './domain/catalog'
 import { swipeAction } from './domain/nav'
+import { type Route, type Screen, formatRoute, parseRoute, routeOf } from './domain/route'
 import type { AppState, Choice, Session } from './domain/model'
 import { StateCode } from './domain/model'
-import { PRACTICE_SIZE, type Status, composeExam, learnQueue, poolFor, smartPick, statusOf } from './domain/rules'
+import { type CatalogFilter, PRACTICE_SIZE, composeExam, learnQueue, poolFor, smartPick, statePractice, statusOf } from './domain/rules'
+import { jumpTarget } from './domain/search'
 import { Store, deviceLayer, exportBackup, importBackup } from './services/Store'
 import { installSwipes } from './ui/gestures'
 import * as view from './ui/view'
 
 const isStateCode = Schema.is(StateCode)
+/** The app root (/lid-trainer/), from vite.config.ts; index.html gets the same value as <base href>. */
+const BASE = import.meta.env.BASE_URL
+const MAIN: Screen = { _tag: 'main' }
+const BROWSE: Screen = { _tag: 'browse' }
 const PREFETCH_AHEAD = 3
 const PREFETCH_CONCURRENCY = 4
 
@@ -85,10 +91,13 @@ const program = Effect.gen(function* () {
   let state: AppState = yield* store.load
   if (state.session && !state.session.ids.every(id => catalog.byId.has(id))) state = { ...state, session: null }
 
-  let screen: 'main' | 'browse' = 'main'
+  /** What covers the main screen (home or the session): the catalog, one question or the exam history. */
+  let screen: Screen = MAIN
   let browse: view.BrowseState = { query: '', filter: 'all', page: 0 }
   let prefs = loadPrefs()
   applyTheme(prefs.theme)
+  // Whether the browser promised to keep our storage; the backup card says so quietly. Unknown until it answers.
+  let persisted: boolean | null = null
   let lastPosition = ''
   let positionChangedAt = 0
   // A second tap that lands on the card that just replaced the one you tapped is a double tap, not an answer.
@@ -96,6 +105,8 @@ const program = Effect.gen(function* () {
   const tapGuarded = new Set(['choose', 'next'])
 
   const pool = () => poolFor(catalog.questions, state.state)
+  /** The catalog page on screen: browse.page clamped to the pages the current search and filter have. */
+  const shownPage = () => view.browsePages(state, catalog, browse).page
 
   let lastCard: { readonly first: string; readonly index: number } | null = null
   // Keyboard users keep their place: after a new screen or card, focus lands on the next useful control.
@@ -114,7 +125,7 @@ const program = Effect.gen(function* () {
 
   const render = () => {
     const s = state.session
-    const position = `${screen}:${s?.ids[0] ?? ''}:${s?.index ?? ''}:${s?.result !== null}`
+    const position = `${screen._tag}:${screen._tag === 'question' ? screen.id : ''}:${s?.ids[0] ?? ''}:${s?.index ?? ''}:${s?.result !== null}`
     const moved = position !== lastPosition
     const app = $('app')
     // Only a new screen or card eases in; re-rendering the same card (an answer, a toggle) stays still.
@@ -122,26 +133,34 @@ const program = Effect.gen(function* () {
     app.classList.toggle('enter', moved && !systemAnimated)
     systemAnimated = false
     // Moving within a session slides the next card in from the side it came from, like turning a page.
-    const card = s && s.result === null && screen === 'main' ? { first: s.ids[0] ?? '', index: s.index } : null
+    const card = s && s.result === null && screen._tag === 'main' ? { first: s.ids[0] ?? '', index: s.index } : null
     app.dataset.from = card && lastCard && card.first === lastCard.first && card.index !== lastCard.index
       ? (card.index > lastCard.index ? 'next' : 'prev') : ''
     lastCard = card
-    app.dataset.screen = screen
+    app.dataset.screen = screen._tag
+    const asked = screen._tag === 'question' ? catalog.byId.get(screen.id) : undefined
+    // Redrawing the same card (Merken, a filter chip, EN) replaces the focused control; a keyboard user keeps their place on its twin.
+    const prev = document.activeElement
+    const keep = !moved && keyboardUser && prev instanceof HTMLElement && app.contains(prev) && prev.dataset.action
+      ? `[data-action="${CSS.escape(prev.dataset.action)}"]` + (prev.dataset.arg !== undefined ? `[data-arg="${CSS.escape(prev.dataset.arg)}"]` : ':not([data-arg])')
+      : null
     app.innerHTML =
-      screen === 'browse' ? view.browse(state, catalog, browse, prefs)
-      : s === null ? view.home(state, catalog, prefs)
+      screen._tag === 'browse' ? view.browse(state, catalog, browse, prefs)
+      : screen._tag === 'question' && asked ? view.questionPage(state, asked, catalog, prefs, screen.overCatalog)
+      : screen._tag === 'verlauf' ? view.verlauf(state)
+      : s === null ? view.home(state, catalog, prefs, persisted)
       : s.result !== null ? view.result(s, catalog, prefs)
       : view.session(state, s, catalog, prefs)
     $('confirm').innerHTML = ''
     dialogLayer = false
     // The crawlable "Über diese App" text belongs to the home screen only.
     const about = document.getElementById('about')
-    if (about) about.hidden = !(screen === 'main' && s === null)
+    if (about) about.hidden = !(screen._tag === 'main' && s === null)
     if (moved) {
       scrollTo(0, 0)
       positionChangedAt = performance.now()
       if (keyboardUser) focusBest(app)
-    }
+    } else if (keep) app.querySelector<HTMLElement>(keep)?.focus({ preventScroll: true })
     lastPosition = position
     updateClock()
     if (s && s.result === null) Effect.runFork(prefetchAhead(s, catalog))
@@ -149,29 +168,68 @@ const program = Effect.gen(function* () {
   }
 
   // ---- Back navigation ----
-  // An open view (a session or the catalog) owns one history entry, the zoomed image one more. Then the
-  // iOS edge swipe (also in the home-screen app), Android's back gesture and the browser's back button close
-  // them, with no gesture code of ours. Never one entry per card.
+  // An open view (a session, the catalog, a question, the history) owns one history entry, the zoomed
+  // image one more. Then the iOS edge swipe (also in the home-screen app), Android's back gesture and the
+  // browser's back button close them, with no gesture code of ours. Never one entry per card.
   // Safari and Chrome skip entries pushed without a tap or key press (WebKit 248303), so we only ever push
   // while handling one; anything else waits for the next tap. Going back needs no such permission.
+  //
+  // ---- URLs ----
+  // The URL is a projection of what is on screen (routeOf), written on every sync. How a change maps:
+  //  - A new layer while handling a tap/key (home → Lernen, catalog → Frage, a zoom, a tapped dialog):
+  //    pushState({lid: depth+1}, url). The pushed URL is the screen at that moment; a zoom or dialog
+  //    entry repeats its view's URL.
+  //  - Anything else on the same layer: replaceState(history.state, url), keeping {lid}. That is every
+  //    card change, answer, result, search keystroke (debounced), filter chip and page turn.
+  //  - A layer closed (X, Esc, a finished leave): history.go(back) as before; the URL of the entry we land
+  //    on is rewritten by the sync that follows its popstate (selfPop), never by the closing render.
+  //  - Showing a view with no entry for it (cold deep link, reload, or the exam's "leave?" question after
+  //    back): replace the current entry's URL; the entry itself is pushed lazily on the next tap.
+  //  - Arriving on an entry deeper than the screen (browser forward, or a reload of a deep entry): open
+  //    what its URL names (applyRoute). That never pushes; if the URL names nothing that still exists
+  //    (a session that is gone), the sync steps back to the entry below, whose URL is the right one.
+  // So entry n always has {lid: n}, and the entry at depth 0 is home once the user has tapped anything.
   const zoom = $('zoom')
-  const inView = () => screen === 'browse' || state.session !== null
+  const inView = () => screen._tag !== 'main' || state.session !== null
+  /** Entries the open views own: a question opened from the catalog sits one layer above the catalog. */
+  const viewDepth = () => (screen._tag === 'question' && screen.overCatalog ? 2 : inView() ? 1 : 0)
   // A dialog opened by a tap gets its own entry too, so back closes the dialog and keeps the view's entry.
   let dialogLayer = false
-  const wantedDepth = () => (inView() ? 1 : 0) + (zoom.hidden ? 0 : 1) + (dialogLayer ? 1 : 0)
+  const wantedDepth = () => viewDepth() + (zoom.hidden ? 0 : 1) + (dialogLayer ? 1 : 0)
   const depthOf = (st: unknown) =>
     typeof st === 'object' && st !== null && 'lid' in st && typeof st.lid === 'number' ? st.lid : 0
   let depth = depthOf(history.state)
   let selfPop = false
   let userInput = false
   let systemAnimated = false
+  const urlNow = () => formatRoute(routeOf(screen, browse, state.session), BASE)
   function syncHistory() {
     const want = wantedDepth()
-    if (userInput) while (depth < want) history.pushState({ lid: ++depth }, '')
-    if (want < depth && !selfPop) {
-      selfPop = true
-      history.go(want - depth)
+    // Entry 0 is home once the user has tapped: a cold deep link's entry becomes / under the view's new entry,
+    // so going back onto it later closes the view, and a depth-0 entry that still names a view is an untapped deep link.
+    const home = formatRoute({ _tag: 'home' }, BASE)
+    if (userInput && depth === 0 && want > 0 && location.pathname + location.search !== home) {
+      try { history.replaceState(history.state, '', home) } catch { /* Safari replace limit */ }
     }
+    if (userInput) while (depth < want) history.pushState({ lid: ++depth }, '', urlNow())
+    if (want < depth) {
+      // Leave the URL alone until we are back on the right entry; its popstate syncs again.
+      if (!selfPop) {
+        selfPop = true
+        history.go(want - depth)
+      }
+      return
+    }
+    const url = urlNow()
+    if (url === location.pathname + location.search) return
+    // Safari throws after 100 replaces in 30 s; the next change writes the URL again.
+    try { history.replaceState(history.state, '', url) } catch { /* keep the old URL for now */ }
+  }
+  // Typing writes ?suche= once the fingers rest, not per keystroke (see Safari's limit above).
+  let urlTimer: ReturnType<typeof setTimeout> | undefined
+  const syncSoon = () => {
+    clearTimeout(urlTimer)
+    urlTimer = setTimeout(syncHistory, 300)
   }
   /** Runs a handler for a tap or key press, the only time a history entry may be added. */
   const asUser = (handler: () => void) => {
@@ -185,14 +243,43 @@ const program = Effect.gen(function* () {
   }
   window.addEventListener('popstate', e => {
     depth = depthOf(e.state)
-    if (selfPop) { selfPop = false; return syncHistory() }
+    if (selfPop) {
+      selfPop = false
+      // Back on the catalog's entry from a question that was reloaded: the entry's URL still knows the
+      // search and page that this fresh page load forgot. (Otherwise it already equals the screen.)
+      const landed = parseRoute(location.pathname, location.search, BASE)
+      if (screen._tag === 'browse' && landed._tag === 'catalog' && formatRoute(landed, BASE) !== urlNow()) {
+        applyRoute(landed, depth)
+        render()
+      }
+      return syncHistory()
+    }
     systemAnimated = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition === true
+    if (depth > wantedDepth()) {
+      // The user went forward: reopen what that entry shows. Zoom and dialogs are not restored.
+      applyRoute(parseRoute(location.pathname, location.search, BASE), depth)
+      render()
+    }
     // The user went back: close the topmost layer, as the X would. An exam with answers asks first;
     // its entry comes back with the next tap ("Weiter schreiben").
-    if (!zoom.hidden && depth < wantedDepth()) closeZoom()
+    else if (!zoom.hidden && depth < wantedDepth()) closeZoom()
     else if ($('confirm').innerHTML && dialogLayer && depth < wantedDepth()) confirm('')
     else if ($('confirm').innerHTML && !inView()) confirm('')
-    else if (inView() && depth < 1) actions.leave!(undefined)
+    else if (inView() && depth < viewDepth()) {
+      // Back from a question onto the catalog's entry (e.g. after a reload): that entry's URL still knows the
+      // search, filter and page, so reopen it from there instead of from this page load's defaults.
+      const landed = parseRoute(location.pathname, location.search, BASE)
+      if (screen._tag === 'question' && screen.overCatalog && depth === 1 && landed._tag === 'catalog') {
+        applyRoute(landed, depth)
+        render()
+      } else {
+        // A jump of several entries (long-press back menu) closes every view above the landed one. Stop when a
+        // leave changes nothing: an exam with answers asks first.
+        let before: number
+        do { before = viewDepth(); actions.leave!(undefined) }
+        while (inView() && depth < viewDepth() && viewDepth() < before)
+      }
+    }
     systemAnimated = false
     syncHistory()
   })
@@ -212,12 +299,71 @@ const program = Effect.gen(function* () {
     syncHistory()
   }
 
-  const dispatch = (action: Action) => {
+  /** Applies an action and saves; true when something changed. `dispatch` also redraws. */
+  const set = (action: Action) => {
     const next = reduce(state, action)
-    if (next === state) return
+    if (next === state) return false
     state = next
     Effect.runFork(store.save(state))
-    render()
+    return true
+  }
+  const dispatch = (action: Action) => { if (set(action)) render() }
+
+  // ---- Arriving at a URL (cold start, reload, deep link, forward) ----
+  // Never pushes history (there is no tap) and never throws away a saved session that the URL does not
+  // name: a URL that names nothing shows the main screen, i.e. home or the session in progress, and the
+  // sync then writes that screen's URL.
+  const openLearnAt = (id: string | null) => {
+    const s = state.session
+    if (s?.mode === 'learn' && s.result === null) {
+      const at = id === null ? s.index : s.ids.indexOf(id)
+      if (at >= 0) return void set({ type: 'goto', index: at })
+    }
+    // A link never costs exam answers.
+    if (s?.mode === 'exam' && s.result === null && s.picks.some(p => p !== null)) return
+    if (id === null) {
+      if (s === null || s.result !== null) set({ type: 'start', mode: 'learn', ids: learnQueue(pool(), state.read), now: Date.now() })
+      return
+    }
+    // Official order (nothing counts as read here), beginning at that question; earlier cards stay one swipe back.
+    const ordered = learnQueue(pool(), {})
+    const at = ordered.indexOf(id)
+    if (at < 0) return
+    set({ type: 'start', mode: 'learn', ids: ordered, now: Date.now() })
+    set({ type: 'goto', index: at })
+  }
+  const openSessionAt = (mode: 'practice' | 'exam', index: number | null) => {
+    const s = state.session
+    if (s?.mode === mode && s.result === null && index !== null) set({ type: 'goto', index })
+  }
+  function applyRoute(route: Route, at: number) {
+    switch (route._tag) {
+      case 'home':
+      case 'result':
+        // A result shows when the saved session has one; otherwise the main screen is the right fallback.
+        screen = MAIN
+        return
+      case 'catalog':
+        screen = BROWSE
+        // A page past the end (?seite=999) shows the last page; keep the page that is shown, so the URL and page turns agree.
+        browse = { query: route.query, filter: route.filter, page: route.page }
+        browse = { ...browse, page: shownPage() }
+        return
+      case 'verlauf':
+        screen = { _tag: 'verlauf' }
+        return
+      case 'question':
+        // Over the catalog when it was opened from there: forward from the list, or a reload of that deeper entry.
+        screen = catalog.byId.has(route.id) ? { _tag: 'question', id: route.id, overCatalog: screen._tag === 'browse' || at >= 2 } : MAIN
+        return
+      case 'learn':
+        screen = MAIN
+        return openLearnAt(route.id)
+      case 'practice':
+      case 'exam':
+        screen = MAIN
+        return openSessionAt(route._tag, route.index)
+    }
   }
 
   // Synchronous on purpose: the view's history entry must be added while the tap is still being handled.
@@ -235,14 +381,16 @@ const program = Effect.gen(function* () {
 
   const actions: Record<string, (arg: string | undefined) => void> = {
     startLearn: () => dispatch({ type: 'start', mode: 'learn', ids: learnQueue(pool(), state.read), now: Date.now() }),
-    startPractice: () => startWith('practice', smartPick(pool(), state.progress, state.read, PRACTICE_SIZE)),
-    startWeak: () => startWith('practice', smartPick(pool().filter(q => statusOf(state.progress[q.id]) === 'weak'), state.progress, {}, Infinity)),
+    startPractice: () => startWith('practice', smartPick(pool(), state.progress, state.read, PRACTICE_SIZE, Date.now())),
+    startWeak: () => startWith('practice', smartPick(pool().filter(q => statusOf(state.progress[q.id]) === 'weak'), state.progress, {}, Infinity, Date.now())),
+    startState: () => { if (state.state) startWith('practice', statePractice(catalog.questions, state.state, state.progress, state.read, Date.now())) },
+    startMarked: () => startWith('practice', smartPick(pool().filter(q => q.id in state.marked), state.progress, state.read, Infinity, Date.now())),
     startExam: () => { if (state.state) startWith('exam', composeExam(catalog.questions, state.state)) },
     retryWrong: () => {
       const s = state.session
       if (!s) return
       const wrong = s.ids.flatMap((id, i) => (catalog.byId.get(id)?.s === s.picks[i] ? [] : [catalog.byId.get(id)!]))
-      startWith('practice', smartPick(wrong, {}, {}, Infinity))
+      startWith('practice', smartPick(wrong, {}, {}, Infinity, Date.now()))
     },
     choose: arg => dispatch({ type: 'choose', choice: Number(arg) as Choice, now: Date.now() }),
     next: () => dispatch({ type: 'next', now: Date.now() }),
@@ -252,13 +400,23 @@ const program = Effect.gen(function* () {
     closeConfirm: () => confirm(''),
     leave: () => {
       const s = state.session
-      if (screen === 'browse') { screen = 'main'; return render() }
+      // A question opened from the catalog goes back to the list; every other cover goes back to the main screen.
+      if (screen._tag === 'question' && screen.overCatalog) { screen = BROWSE; return render() }
+      if (screen._tag !== 'main') { screen = MAIN; return render() }
       if (s && s.mode === 'exam' && s.result === null && s.picks.some(p => p !== null)) return confirm(view.confirmLeave())
       dispatch({ type: 'leave' })
     },
     leaveNow: () => dispatch({ type: 'leave' }),
-    browse: () => { screen = 'browse'; render() },
-    filter: arg => { browse = { ...browse, filter: arg as Status | 'all', page: 0 }; render() },
+    browse: () => { screen = BROWSE; render() },
+    openQuestion: arg => {
+      if (arg === undefined || !catalog.byId.has(arg)) return
+      screen = { _tag: 'question', id: arg, overCatalog: screen._tag === 'browse' }
+      render()
+    },
+    openVerlauf: () => { screen = { _tag: 'verlauf' }; render() },
+    // Never during the exam: the switch is not on its cards, and keys check the mode.
+    toggleMark: arg => { if (arg !== undefined && catalog.byId.has(arg)) dispatch({ type: 'toggleMark', id: arg, now: Date.now() }) },
+    filter: arg => { browse = { ...browse, filter: arg as CatalogFilter, page: 0 }; render() },
     page: arg => turnPage(Number(arg)),
     toggleEn: () => { prefs = { ...prefs, en: !prefs.en }; savePrefs(prefs); render() },
     setTheme: arg => {
@@ -291,7 +449,7 @@ const program = Effect.gen(function* () {
           Effect.match({
             onFailure: () => confirm(view.notice('Diese Datei ist keine LiD-Sicherung. Dein Fortschritt ist unverändert.')),
             onSuccess: restored => {
-              screen = 'main'
+              screen = MAIN
               dispatch({ type: 'restore', state: restored })
               confirm(view.notice('Fortschritt wiederhergestellt.'))
             },
@@ -302,11 +460,18 @@ const program = Effect.gen(function* () {
     },
   }
 
+  // Swipes: between cards in a session, between pages in the catalog.
+  const inCatalog = () => screen._tag === 'browse'
+  const pageStep = (dir: 'next' | 'prev') => shownPage() + (dir === 'next' ? 1 : -1)
   const swiping = installSwipes({
-    card: () => (state.session && state.session.result === null && screen === 'main'
-      ? document.querySelector<HTMLElement>('#app .question') : null),
-    canMove: dir => state.session !== null && swipeAction(state.session, dir, Date.now()) !== null,
+    surface: () => inCatalog() ? document.getElementById('list')
+      : state.session && state.session.result === null && screen._tag === 'main' ? document.querySelector<HTMLElement>('#app .question')
+      : null,
+    canMove: dir => inCatalog()
+      ? view.browsePages(state, catalog, { ...browse, page: pageStep(dir) }).page !== shownPage()
+      : state.session !== null && swipeAction(state.session, dir, Date.now()) !== null,
     onSwipe: dir => {
+      if (inCatalog()) return turnPage(pageStep(dir))
       const action = state.session && swipeAction(state.session, dir, Date.now())
       if (action) dispatch(action)
     },
@@ -339,7 +504,16 @@ const program = Effect.gen(function* () {
   }
   let zoomSwiped = 0
 
-  document.addEventListener('click', e => asUser(() => {
+  document.addEventListener('click', e => {
+    // In-app links (catalog → /frage/21) are routed here; with a modifier key the browser opens them as usual.
+    const link = (e.target as HTMLElement).closest('a[data-action]')
+    if (link) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+      e.preventDefault()
+    }
+    asUser(() => onTap(e))
+  })
+  const onTap = (e: MouseEvent) => {
     const target = e.target as HTMLElement
     if (swiping()) return
     if (target.closest('#zoom')) {
@@ -354,7 +528,7 @@ const program = Effect.gen(function* () {
     const action = el.dataset.action!
     if (tapGuarded.has(action) && performance.now() - positionChangedAt < DOUBLE_TAP_MS) return
     actions[action]?.(el.dataset.arg)
-  }))
+  }
 
   document.addEventListener('change', e => {
     const el = e.target as HTMLSelectElement
@@ -368,16 +542,25 @@ const program = Effect.gen(function* () {
     if (el.dataset.input !== 'search') return
     browse = { ...browse, query: el.value, page: 0 }
     $('list').innerHTML = view.browseList(state, catalog, browse, prefs)
+    syncSoon()
   })
 
   // Catalog pages: only the list is redrawn; the top of the new page comes into view.
   const turnPage = (to: number) => {
     const { page, pages } = view.browsePages(state, catalog, { ...browse, page: to })
-    if (page === browse.page) return
-    const back = page < browse.page
+    const from = shownPage()
+    if (page === from) return
+    const back = page < from
     browse = { ...browse, page }
     const list = $('list')
     list.innerHTML = view.browseList(state, catalog, browse, prefs)
+    // The new page slides in from the side it came from, like the cards in a session.
+    delete list.dataset.from
+    void list.offsetWidth
+    list.dataset.from = back ? 'prev' : 'next'
+    // Gone once played, so a later drag's inline transform is never held by the animation.
+    list.addEventListener('animationend', () => { delete list.dataset.from }, { once: true })
+    syncHistory()
     // Below the sticky top bar, not under it.
     const bar = $('app').querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
     const top = list.getBoundingClientRect().top
@@ -392,20 +575,34 @@ const program = Effect.gen(function* () {
   // Desktop: 1–4 (or A–D) answer, ← → move between cards like a swipe, Enter goes on, Esc closes.
   document.addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
+    // Enter (iOS: Go) in the search box with a question number ("21", "by 3") opens that question.
+    if (e.key === 'Enter' && (e.target as HTMLElement).matches('#search')) {
+      const id = jumpTarget((e.target as HTMLInputElement).value)
+      if (id !== null && catalog.byId.has(id)) {
+        e.preventDefault()
+        ;(e.target as HTMLInputElement).blur()
+        asUser(() => actions.openQuestion!(id))
+      }
+      return
+    }
     if (e.key === 'Escape') {
       if (!zoom.hidden) closeZoom()
       else if ($('confirm').innerHTML) confirm('')
       else if (inView() && !(e.target as HTMLElement).matches('input')) actions.leave!(undefined)
       return
     }
-    if (screen === 'browse' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(e.target as HTMLElement).matches('input, select')
+    if (screen._tag === 'browse' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(e.target as HTMLElement).matches('input, select')
       && zoom.hidden) {
       e.preventDefault()
-      return turnPage(browse.page + (e.key === 'ArrowRight' ? 1 : -1))
+      return turnPage(shownPage() + (e.key === 'ArrowRight' ? 1 : -1))
     }
+    if ((e.target as HTMLElement).matches('input, select') || !zoom.hidden || $('confirm').innerHTML) return
+    // M merkt the question on screen (B too where it is not an answer letter: Lernen and a single question).
+    const key = e.key.toLowerCase()
+    if (screen._tag === 'question' && (key === 'm' || key === 'b')) return actions.toggleMark!(screen.id)
     const s = state.session
-    if (!s || s.result !== null || screen !== 'main' || !zoom.hidden || $('confirm').innerHTML) return
-    if ((e.target as HTMLElement).matches('input, select')) return
+    if (!s || s.result !== null || screen._tag !== 'main') return
+    if (s.mode !== 'exam' && (key === 'm' || (key === 'b' && s.mode === 'learn'))) return actions.toggleMark!(s.ids[s.index])
     asUser(() => keyInSession(e, s))
   })
   const keyInSession = (e: KeyboardEvent, s: Session) => {
@@ -442,11 +639,22 @@ const program = Effect.gen(function* () {
     updateClock()
   }, 1000)
 
+  // The URL decides what opens: /katalog?seite=2, /frage/by-3, /lernen/57 after a reload, and so on.
+  const arrived = parseRoute(location.pathname, location.search, BASE)
+  applyRoute(arrived, depth)
   render()
-  // Arrived by going back to an entry where no view was open (e.g. back after reloading mid-session): close it.
+  // Back onto the home entry below a view (e.g. after reloading mid-session): close the view. A depth-0 entry
+  // whose URL names a view is an untapped cold deep link (forward/back onto it after an eviction); keep what it names.
   const arrival = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  if (arrival?.type === 'back_forward' && depth === 0 && inView()) actions.leave!(undefined)
+  if (arrival?.type === 'back_forward' && depth === 0 && inView() && arrived._tag === 'home') actions.leave!(undefined)
   catchUp()
+  // Ask Safari/Chrome not to evict saved progress under storage pressure or after a break, then say how it went.
+  void navigator.storage?.persist?.()
+    .then(granted => granted || navigator.storage.persisted())
+    .then(p => {
+      persisted = p
+      if (screen._tag === 'main' && state.session === null) render()
+    }, () => {})
 })
 
 Effect.runPromise(program.pipe(Effect.provide(deviceLayer({ legacy: localStorage })))).catch(error => {
@@ -455,5 +663,3 @@ Effect.runPromise(program.pipe(Effect.provide(deviceLayer({ legacy: localStorage
 })
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('sw.js')
-// Ask Safari/Chrome not to evict saved progress under storage pressure or after a break.
-void navigator.storage?.persist?.()

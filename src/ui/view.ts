@@ -1,7 +1,10 @@
 import type { AppState, Choice, Question, Session, Translation } from '../domain/model'
 import { STATES } from '../domain/model'
-import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type Status, poolFor, statusOf, verdict } from '../domain/rules'
+import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type CatalogFilter, type Status, poolFor, statusOf, verdict } from '../domain/rules'
 import { paginate } from '../domain/nav'
+import { examTrend, readiness } from '../domain/readiness'
+import { formatRoute } from '../domain/route'
+import { searchCatalog } from '../domain/search'
 
 export interface Catalog {
   readonly questions: ReadonlyArray<Question>
@@ -12,7 +15,7 @@ export interface Catalog {
 
 export interface BrowseState {
   readonly query: string
-  readonly filter: 'all' | Status
+  readonly filter: CatalogFilter
   readonly page: number
 }
 
@@ -36,6 +39,12 @@ const esc = (s: string) =>
 const label = (q: Question) => (q.state ? `${q.state} ${q.n}` : `Nr. ${q.n}`)
 const act = (action: string, arg?: string | number) =>
   `data-action="${action}"${arg === undefined ? '' : ` data-arg="${arg}"`}`
+/**
+ * A real link to /frage/<n> (relative, resolved by <base href>), so long-press, copy and middle-click work.
+ * A plain click is routed in the app, like a button.
+ */
+const questionLink = (q: Question) =>
+  `<a class="qlink" href="${formatRoute({ _tag: 'question', id: q.id }, '')}" ${act('openQuestion', q.id)}>${label(q)}</a>`
 
 // Line icons drawn like the ink strokes around them. Plain SVG, so no glyph ever turns into an emoji.
 const ICONS = {
@@ -50,6 +59,10 @@ const ICONS = {
   system: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM12 4v16',
   light: 'M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7zM12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M5.5 18.5l1.6-1.6M16.9 7.1l1.6-1.6',
   dark: 'M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z',
+  // Merken: a ribbon bookmark; filled in when the question is marked.
+  bookmark: 'M7 3.8h10v16.4l-5-3.9-5 3.9z',
+  // Bundesland-Fragen: a coat-of-arms shield.
+  shield: 'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1z',
 } as const
 const icon = (name: keyof typeof ICONS) =>
   `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${name === 'system' ? '<path class="half" d="M12 4a8 8 0 0 0 0 16z"/>' : ''}<path d="${ICONS[name]}"/></svg>`
@@ -88,17 +101,23 @@ interface CardOptions {
   readonly prefs: Prefs
   /** Show the EN switch on the card itself (the catalog has one switch for the whole list instead). */
   readonly toggle?: boolean
+  /** Whether the question is bookmarked; leave out for no Merken switch (the exam has none). */
+  readonly marked?: boolean
 }
 
 const enToggle = (on: boolean) =>
   `<button class="en-toggle ${on ? 'on' : ''}" ${act('toggleEn')} aria-pressed="${on}" aria-label="Englische Übersetzung zeigen">EN</button>`
 
+const markToggle = (id: string, on: boolean) =>
+  `<button class="mark-toggle ${on ? 'on' : ''}" ${act('toggleMark', id)} aria-pressed="${on}" aria-label="Merken" title="Merken">${icon('bookmark')}</button>`
+
 const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
   const heading = o.heading ?? 'h2'
   const en = o.en && o.prefs.en ? o.en : undefined
+  const tools = (o.marked === undefined ? '' : markToggle(q.id, o.marked)) + (o.en && o.toggle !== false ? enToggle(o.prefs.en) : '')
   return `
-  <article class="card question">
-    <div class="meta"><p class="muted small">${meta}</p>${o.en && o.toggle !== false ? enToggle(o.prefs.en) : ''}</div>
+  <article class="card question" data-id="${q.id}">
+    <div class="meta"><p class="muted small">${meta}</p>${tools ? `<span class="tools">${tools}</span>` : ''}</div>
     <${heading} lang="de">${esc(q.q)}</${heading}>
     ${en ? `<p class="en q-en" lang="en">${esc(en.q)}</p>` : ''}
     ${imagesHtml(q)}
@@ -120,7 +139,61 @@ const ring = (value: number, total: number, caption: string, kind: string) => {
 
 const VERDICT_WORD = { citizenship: 'Einbürgerung', lid: 'bestanden', fail: 'nicht bestanden' } as const
 
-export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
+/** A chance as a quiet whole percentage; the ends say "under 1" / "over 99" rather than a false 0 or 100. */
+const percent = (p: number) => (p < 0.01 ? '&lt;&nbsp;1&nbsp;%' : p > 0.99 ? '&gt;&nbsp;99&nbsp;%' : `${Math.round(p * 100)}&nbsp;%`)
+
+interface ChartSize { readonly w: number; readonly h: number; readonly pad: number; readonly lo: number; readonly labels: boolean }
+
+/**
+ * Exam scores left to right (oldest first) as an ink line, with the two pass marks as hairlines:
+ * 15 (bestanden) and 17 (Einbürgerung). The small version sits on home, the large one on /verlauf.
+ */
+const trendChart = (scores: ReadonlyArray<number>, z: ChartSize, label: string) => {
+  const top = EXAM.general + EXAM.state
+  const lo = Math.min(z.lo, ...scores)
+  const y = (v: number) => z.pad + (z.h - 2 * z.pad) * (1 - (v - lo) / (top - lo))
+  const x = (i: number) => scores.length < 2 ? z.w / 2 : z.pad + (i * (z.w - 2 * z.pad - (z.labels ? 18 : 0))) / (scores.length - 1)
+  const mark = (v: number, cls: string) =>
+    `<line class="${cls}" x1="0" x2="${z.w}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>` +
+    (z.labels ? `<text x="${z.w}" y="${(y(v) + (v === EXAM.passCitizenship ? -4 : 11)).toFixed(1)}">${v}</text>` : '')
+  const points = scores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`)
+  const dots = scores.map((v, i) =>
+    `<circle class="${verdict(v)}" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${z.labels ? 3.5 : 2.4}"/>`).join('')
+  return `<svg class="trend" viewBox="0 0 ${z.w} ${z.h}" role="img" aria-label="${label}">
+    ${mark(EXAM.passLiD, 'pass')}${mark(EXAM.passCitizenship, 'pass citizen')}
+    ${scores.length > 1 ? `<polyline points="${points.join(' ')}"/>` : ''}${dots}</svg>`
+}
+
+/** "Prüfungsreife": what today's progress would likely score in the real exam, and how the last ones went. */
+const readinessCard = (state: AppState, catalog: Catalog) => {
+  const r = readiness(catalog.questions, state.progress, state.state)
+  const trend = examTrend(state.exams)
+  const spark = trend.scores.length
+    ? trendChart(trend.scores, { w: 112, h: 44, pad: 4, lo: 10, labels: false }, `Letzte Prüfungen: ${trend.scores.join(', ')} Punkte`)
+    : '<p class="muted small none">Noch keine Prüfung simuliert</p>'
+  return `<section class="card readiness" aria-labelledby="ready-title">
+      <div class="ready-top">
+        <div><h2 id="ready-title" class="eyebrow">Prüfungsreife</h2>
+          <p class="expect"><i>≈</i><b>${Math.round(r.expected)}</b> von ${EXAM.general + EXAM.state}</p></div>
+        <div class="spark">${spark}</div>
+      </div>
+      <dl class="odds">
+        <div><dt>Einbürgerung <small>ab ${EXAM.passCitizenship}</small></dt><dd>${percent(r.pCitizenship)}</dd></div>
+        <div><dt>Bestanden <small>ab ${EXAM.passLiD}</small></dt><dd>${percent(r.pLiD)}</dd></div>
+      </dl>
+    </section>`
+}
+
+const examRow = (e: AppState['exams'][number], when: string) => {
+  const v = verdict(e.score)
+  return `<li><span>${when}</span><span class="${v}"><small>${VERDICT_WORD[v]}</small><b>${e.score}/${e.total}</b></span></li>`
+}
+
+/**
+ * `persisted`: whether the browser promised to keep this site's storage (navigator.storage.persisted()),
+ * null while unknown.
+ */
+export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted: boolean | null) => {
   const pool = poolFor(catalog.questions, state.state)
   const counts: Record<Status, number> = { mastered: 0, learning: 0, weak: 0, new: 0 }
   for (const q of pool) counts[statusOf(state.progress[q.id])]++
@@ -129,12 +202,9 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
   const legend = STATUS_ORDER.map(k => `<span><i class="dot ${k}"></i>${STATUS_LABEL[k]} <b>${counts[k]}</b></span>`).join('')
   const options = Object.entries(STATES)
     .map(([code, name]) => `<option value="${code}" ${state.state === code ? 'selected' : ''}>${name}</option>`).join('')
-  const exams = state.exams.slice(0, 5).map(e => {
-    const v = verdict(e.score)
-    return `<li><span>${new Date(e.date).toLocaleDateString('de-DE')}</span>
-      <span class="${v}"><small>${VERDICT_WORD[v]}</small><b>${e.score}/${e.total}</b></span></li>`
-  }).join('')
+  const exams = state.exams.slice(0, 5).map(e => examRow(e, new Date(e.date).toLocaleDateString('de-DE'))).join('')
   const readAll = read === pool.length
+  const marked = pool.filter(q => q.id in state.marked).length
 
   const action = (name: string, mark: string, title: string, hint: string, primary = false, extra = '') =>
     `<button class="${primary ? 'primary' : ''}" ${act(name)} ${extra}><i>${mark}</i><span class="t">${title}</span><small>${hint}</small></button>`
@@ -146,6 +216,7 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
         `<button role="radio" aria-checked="${prefs.theme === value}" aria-label="${name}" title="${name}" class="${prefs.theme === value ? 'on' : ''}" ${act('setTheme', value)}>${icon(value)}</button>`).join('')}</div></div>
       <h1>Leben in Deutschland</h1>
       <p class="muted">${pool.length} Fragen für ${state.state ? STATES[state.state] : 'dein Bundesland'}</p></header>
+    ${readinessCard(state, catalog)}
     <section class="card overview">
       <div class="rings">${ring(read, pool.length, 'Gelesen', 'read')}${ring(counts.mastered, pool.length, 'Sicher', 'mastered')}</div>
       <div class="bar" role="img" aria-label="Lernstand">${bar}</div>
@@ -156,17 +227,23 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs) => {
     </section>
     <section class="actions">
       ${action('startLearn', '1', 'Lernen', readAll ? 'Alles gelesen · nochmal von vorn' : `Fragen mit Lösung lesen · weiter bei&nbsp;${read + 1}`, !readAll)}
-      ${action('startPractice', '2', 'Üben', `${PRACTICE_SIZE} Fragen · falsche & neue zuerst`, readAll)}
+      ${action('startPractice', '2', 'Üben', `${PRACTICE_SIZE} Fragen · fällige & falsche zuerst`, readAll)}
       ${counts.weak ? action('startWeak', icon('retry'), 'Fehler wiederholen', `${counts.weak} zuletzt falsch beantwortet`) : ''}
+      ${marked ? action('startMarked', icon('bookmark'), 'Gemerkte üben', plural(marked, 'gemerkte Frage', 'gemerkte Fragen')) : ''}
+      ${state.state ? action('startState', icon('shield'), 'Bundesland-Fragen', `10 Fragen · ${STATES[state.state]}`) : ''}
       ${action('startExam', '3', 'Prüfung simulieren',
         state.state ? `${EXAM.general + EXAM.state} Fragen · ${EXAM.minutes} Min · ab ${EXAM.passLiD} bestanden` : 'Erst Bundesland wählen',
         false, state.state ? '' : 'disabled')}
       ${action('browse', icon('list'), 'Katalog', 'Alle Fragen mit Lösung durchsuchen')}
     </section>
-    ${exams ? `<section class="card"><h2>Letzte Prüfungen</h2><ul class="history">${exams}</ul></section>` : ''}
+    ${exams ? `<section class="card exams"><div class="card-head"><h2>Letzte Prüfungen</h2>
+      <a class="more" href="${formatRoute({ _tag: 'verlauf' }, '')}" ${act('openVerlauf')}>Alle anzeigen</a></div>
+      <ul class="history">${exams}</ul></section>` : ''}
     <section class="card backup">
       <h2>Fortschritt sichern</h2>
-      <p class="muted small">Dein Lernstand ist auf diesem Gerät gespeichert. Sichere ihn ab und zu als Datei, zum Beispiel in iCloud Drive. Dann bleibt er erhalten, auch wenn du die App löschst oder das Handy wechselst.</p>
+      <p class="muted small">${persisted
+        ? 'Auf diesem Gerät dauerhaft gespeichert. Eine Sicherung als Datei, zum Beispiel in iCloud Drive, bringt deinen Lernstand auf ein neues Handy.'
+        : 'Dein Lernstand ist auf diesem Gerät gespeichert. Sichere ihn ab und zu als Datei, zum Beispiel in iCloud Drive. Dann bleibt er erhalten, auch wenn du die App löschst oder das Handy wechselst.'}</p>
       <div class="row"><button ${act('exportBackup')}>Sichern</button><button ${act('importBackup')}>Wiederherstellen</button></div>
     </section>
     <footer class="muted small">Offizieller BAMF-Fragenkatalog.<br>Bestanden ab ${EXAM.passLiD}/33, Einbürgerung ab ${EXAM.passCitizenship}/33.</footer>`
@@ -196,9 +273,9 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     const total = pool.length
     const at = q.state === null ? q.n : pool.filter(p => p.state === null).length + q.n
     return `${topbar('Lernen', `${at} / ${total}`, at / total)}
-      ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs })}
+      ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs, marked: q.id in state.marked })}
       <p class="muted small center tip">Lies Frage und Lösung einmal laut. Der Fortschritt wird gespeichert.</p>
-      ${keys('<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück')}
+      ${keys('<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken')}
       <div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Fertig' : 'Weiter'}</button></div>`
   }
 
@@ -207,8 +284,8 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     const before = chosen === null && state.progress[q.id] ? ` · ${STATUS_LABEL[statusOf(state.progress[q.id])]}` : ''
     const answered = chosen === null ? s.index : s.index + 1
     return `${topbar('Üben', `<span class="tally" aria-label="${correct} richtig">${icon('check')}${correct}</span>${s.index + 1} / ${s.ids.length}`, answered / s.ids.length)}
-      ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs })}
-      ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück')}
+      ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs, marked: q.id in state.marked })}
+      ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken')}
       ${chosen === null ? '' : `<div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Ergebnis' : 'Weiter'}</button></div>`}`
   }
 
@@ -267,13 +344,8 @@ export const result = (s: Session, catalog: Catalog, prefs: Prefs) => {
 
 const PAGE_SIZE = 50
 
-const filterBrowse = (state: AppState, catalog: Catalog, b: BrowseState) => {
-  const needle = b.query.trim().toLowerCase()
-  const list = poolFor(catalog.questions, state.state).filter(q =>
-    (b.filter === 'all' || statusOf(state.progress[q.id]) === b.filter) &&
-    (!needle || String(q.n) === needle || `${q.q} ${q.a[q.s]}`.toLowerCase().includes(needle)))
-  return list
-}
+const filterBrowse = (state: AppState, catalog: Catalog, b: BrowseState) =>
+  searchCatalog(poolFor(catalog.questions, state.state), b.query, b.filter, state.progress, state.marked)
 
 const pager = (page: number, pages: number) => pages < 2 ? '' : `
   <nav class="pager" aria-label="Seiten">
@@ -288,8 +360,8 @@ export const browseList = (state: AppState, catalog: Catalog, b: BrowseState, pr
   const { page, pages, start, end } = paginate(list.length, b.page, PAGE_SIZE)
   const range = pages > 1 ? ` · ${start + 1}–${end}` : ''
   return `<div class="list-head"><p class="muted small count">${plural(list.length, 'Frage', 'Fragen')}${range}</p>${pager(page, pages)}</div>
-    ${list.slice(start, end).map(q => card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null },
-      { heading: 'h3', en: catalog.en.get(q.id), prefs, toggle: false })).join('')}
+    ${list.slice(start, end).map(q => card(q, `${questionLink(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null },
+      { heading: 'h3', en: catalog.en.get(q.id), prefs, toggle: false, marked: q.id in state.marked })).join('')}
     ${pager(page, pages)}`
 }
 
@@ -297,13 +369,15 @@ export const browseList = (state: AppState, catalog: Catalog, b: BrowseState, pr
 export const browsePages = (state: AppState, catalog: Catalog, b: BrowseState) =>
   paginate(filterBrowse(state, catalog, b).length, b.page, PAGE_SIZE)
 
+const FILTER_LABEL: Record<CatalogFilter, string> = { all: 'Alle', ...STATUS_LABEL, marked: 'Gemerkt' }
+
 export const browse = (state: AppState, catalog: Catalog, b: BrowseState, prefs: Prefs) => {
-  const filters = (['all', 'weak', 'new', 'learning', 'mastered'] as const).map(f =>
-    `<button class="${b.filter === f ? 'on' : ''}" ${act('filter', f)}>${f === 'all' ? 'Alle' : STATUS_LABEL[f]}</button>`).join('')
+  const filters = (['all', 'weak', 'new', 'learning', 'mastered', 'marked'] as const).map(f =>
+    `<button class="${b.filter === f ? 'on' : ''}" ${act('filter', f)} aria-pressed="${b.filter === f}">${FILTER_LABEL[f]}</button>`).join('')
   return `
     <div class="topbar"><button class="link" ${act('leave')} aria-label="Zurück">${icon('back')}</button>
       <span class="title">Katalog</span><span class="right">${catalog.en.size ? enToggle(prefs.en) : ''}</span></div>
-    <input id="search" type="search" placeholder="Suchen oder Nummer …" value="${esc(b.query)}" data-input="search" autocomplete="off">
+    <input id="search" type="search" enterkeyhint="go" placeholder="Suchen oder Nummer …" value="${esc(b.query)}" data-input="search" autocomplete="off" aria-label="Fragen suchen, oder eine Nummer wie 21 oder BY 3">
     <div class="chips">${filters}</div>
     <div id="list">${browseList(state, catalog, b, prefs)}</div>`
 }
@@ -319,3 +393,42 @@ export const notice = (text: string) => `<div class="card confirm" role="status"
 
 export const confirmLeave = () => `<div class="card confirm" role="dialog" aria-modal="true"><p>Prüfung abbrechen? Die Antworten gehen verloren.</p>
   <div class="row"><button ${act('closeConfirm')}>Weiter schreiben</button><button class="primary" ${act('leaveNow')}>Abbrechen</button></div></div>`
+
+/** A top bar without progress: a way back and a title. */
+const plainBar = (title: string, back: 'close' | 'back', right = '') =>
+  `<div class="topbar"><button class="link" ${act('leave')} aria-label="${back === 'back' ? 'Zurück' : 'Schließen'}">${icon(back)}</button>
+    <span class="title">${title}</span><span class="right">${right}</span></div>`
+
+/** One question with its answer, at /frage/<n>. From the catalog the way back is an arrow, else an X. */
+export const questionPage = (state: AppState, q: Question, catalog: Catalog, prefs: Prefs, overCatalog: boolean) =>
+  `${plainBar('Frage', overCatalog ? 'back' : 'close')}
+    ${card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, { en: catalog.en.get(q.id), prefs, marked: q.id in state.marked })}
+    ${keys('<kbd>M</kbd> merken')}`
+
+const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 })
+
+/** /verlauf: every saved exam, newest first, under a larger trend chart. */
+export const verlauf = (state: AppState) => {
+  const bar = plainBar('Verlauf', 'close')
+  if (state.exams.length === 0) {
+    return `${bar}<header class="page-head"><h1>Prüfungsverlauf</h1></header>
+      <p class="muted center note">Noch keine Prüfung simuliert. Jede Simulation erscheint hier mit Datum und Ergebnis.</p>`
+  }
+  const trend = examTrend(state.exams, state.exams.length)
+  const passed = state.exams.filter(e => e.score >= EXAM.passLiD).length
+  // The average of one exam is just its score: say so instead of "Schnitt der letzten 1".
+  const recent = Math.min(3, state.exams.length)
+  const rows = state.exams.map(e =>
+    examRow(e, new Date(e.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))).join('')
+  return `${bar}
+    <header class="page-head"><h1>Prüfungsverlauf</h1>
+      <p class="muted">${plural(state.exams.length, 'Prüfung', 'Prüfungen')} · ${passed} bestanden</p></header>
+    <section class="card chart">
+      ${trendChart(trend.scores, { w: 320, h: 150, pad: 10, lo: 10, labels: true }, trend.scores.length === 1 ? 'Punkte der letzten Prüfung' : `Punkte der letzten ${trend.scores.length} Prüfungen, älteste zuerst`)}
+      <dl class="odds">
+        <div><dt>Beste</dt><dd>${trend.best}</dd></div>
+        <div><dt>${recent === 1 ? 'Letzte Prüfung' : `Schnitt der letzten ${recent}`}</dt><dd>${decimal(trend.recentAverage ?? 0)}</dd></div>
+      </dl>
+    </section>
+    <section class="card"><ul class="history">${rows}</ul></section>`
+}

@@ -1,8 +1,8 @@
 // End-to-end smoke test of the production build in real Chrome at iPhone Pro Max size.
-// Usage: pnpm build && pnpm preview --port 4173 &  node scripts/smoke.mjs [screenshot-dir]
+// Usage: pnpm build && pnpm preview --port 4173 &  node scripts/smoke.mjs [screenshot-dir]   (serves at /lid-trainer/)
 import { chromium } from 'playwright-core'
 
-const URL = process.env.URL ?? 'http://localhost:4173/'
+const URL = process.env.URL ?? 'http://localhost:4173/lid-trainer/'
 const shots = process.argv[2]
 const errors = []
 const check = (ok, what) => {
@@ -35,6 +35,11 @@ const doubleTap = sel => page.evaluate(s => { document.querySelector(s).click();
 await page.goto(URL)
 await page.waitForSelector('text=Leben in Deutschland')
 check((await text('header')).includes('310 Fragen für Bayern'), 'defaults to Bayern with 310 questions')
+{
+  const ready = await text('.readiness')
+  check(await page.locator('.readiness').isVisible() && /Prüfungsreife/i.test(ready) && /≈\s*\d+\s*von 33/.test(ready) && ready.includes('Noch keine Prüfung simuliert'),
+    'home shows the Prüfungsreife card (expected score, no exams yet)')
+}
 await shot('1-home')
 
 // First launch, then offline: the second launch must boot from the service worker cache alone.
@@ -51,6 +56,10 @@ await shot('1-home')
   await second.goto(URL).catch(() => {})
   const booted = await second.waitForSelector('text=Leben in Deutschland', { timeout: 5000 }).then(() => true, () => false)
   check(booted, 'second launch works offline after a single online launch')
+  const deep = await fresh.newPage()
+  await deep.goto(`${URL}katalog?filter=neu`).catch(() => {})
+  const deepBooted = await deep.waitForSelector('#search', { timeout: 5000 }).then(() => true, () => false)
+  check(deepBooted && await deep.locator('.chips button.on').innerText() === 'Neu', 'an offline deep link to /katalog boots from the service worker')
   await fresh.close()
 }
 
@@ -63,7 +72,7 @@ for (let i = 0; i < 3; i++) { await page.waitForTimeout(450); await page.click('
 await page.waitForTimeout(450)
 await doubleTap('[data-action=next]')
 await page.click('[data-action=leave]')
-check((await text('.card')).includes('4/310'), 'a double tap on Weiter marks only the shown card as read')
+check((await text('.overview')).includes('4/310'), 'a double tap on Weiter marks only the shown card as read')
 await page.click('[data-action=startLearn]')
 check((await text('.question .muted')).includes('Nr. 5'), 'learn resumes at question 5')
 await page.click('[data-action=leave]')
@@ -160,8 +169,11 @@ await en.close()
 // Appearance: Dunkel/Hell override the system setting, survive a reload, Automatisch follows it again.
 {
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-  const sizes = await page.locator('.theme button').evaluateAll(bs => bs.map(b => b.getBoundingClientRect()).map(r => [r.width, r.height]))
-  check(sizes.length === 3 && sizes.every(([w, h]) => w === h && w >= 36), 'appearance icons are round buttons (width equals height)')
+  // Measure only once fonts and layout have settled (it once failed right after the preview started).
+  await page.waitForSelector('.theme button')
+  await page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))))
+  const sizes = await page.locator('.theme button').evaluateAll(bs => bs.map(b => [b.offsetWidth, b.offsetHeight]))
+  check(sizes.length === 3 && sizes.every(([w, h]) => w === h && w >= 36), `appearance icons are round buttons (width equals height: ${JSON.stringify(sizes)})`)
   await page.emulateMedia({ colorScheme: 'light' })
   const light = await bg()
   await page.click('[data-action=setTheme][data-arg=dark]')
@@ -213,8 +225,234 @@ await page.evaluate(async () => {
 check(true, 'all 100 images are precached')
 await context.setOffline(true)
 await page.reload()
+await page.waitForSelector('#search')
+check(await page.inputValue('#search') === 'Wappen' && new globalThis.URL(page.url()).search === '?suche=Wappen', 'a reload (offline) keeps the catalog and its search')
+await page.goto(URL)
 await page.waitForSelector('text=Leben in Deutschland')
 check((await text('header')).includes('310'), 'app works offline')
+
+// Clean URLs: deep links, the URL following the screen without extra history entries, back and forward.
+{
+  const ctx = await browser.newContext({ viewport: { width: 430, height: 932 }, isMobile: true, hasTouch: true })
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(String(e)))
+  const root = new globalThis.URL(URL).pathname
+  const path = () => { const u = new globalThis.URL(p.url()); return u.pathname + u.search }
+  const count = () => p.locator('#list .count').innerText()
+  const settle = () => p.waitForTimeout(350)
+  const home = async () => (await p.locator('[data-action=startLearn]').count()) === 1 && path() === root
+
+  await p.goto(`${URL}katalog?seite=2&filter=neu`)
+  await p.waitForSelector('#search')
+  check((await count()).includes('51–100') && await p.locator('.chips button.on').innerText() === 'Neu', 'deep link /katalog?seite=2&filter=neu opens page 2 of Neu')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  check(await home(), 'X on a deep-linked catalog goes home, the URL is the root')
+
+  // A new start, so the catalog opens with its defaults (within a visit it keeps its search and page).
+  await p.goto(URL)
+  await p.click('[data-action=browse]')
+  await settle()
+  check(path() === `${root}katalog`, 'opening the catalog sets /katalog')
+  const entries = await p.evaluate(() => history.length)
+  await p.fill('#search', 'Wappen')
+  await p.waitForFunction(() => location.search === '?suche=Wappen', null, { timeout: 3000 }).catch(() => {})
+  check(path() === `${root}katalog?suche=Wappen` && await p.evaluate(() => history.length) === entries, 'typing in search updates ?suche= without adding history entries')
+  await p.fill('#search', '')
+  await p.waitForFunction(() => location.search === '', null, { timeout: 3000 }).catch(() => {})
+  await p.locator('#list > .pager [aria-label="Nächste Seite"]').click()
+  check(path() === `${root}katalog?seite=2` && await p.evaluate(() => history.length) === entries, 'a page turn updates ?seite= in place')
+  await p.locator('#list a.qlink').first().click()
+  await settle()
+  check(path() === `${root}frage/51` && (await p.locator('.question .muted').first().innerText()).includes('Nr. 51'), '"Nr. 51" in the catalog opens /frage/51')
+  await p.goBack()
+  await settle()
+  check(path() === `${root}katalog?seite=2` && (await count()).includes('51–100'), 'back from a question returns to the same catalog page')
+  await p.goBack()
+  await settle()
+  check(await home(), 'back from the catalog goes home, the URL is the root')
+  await p.goForward()
+  await settle()
+  check(path() === `${root}katalog?seite=2` && (await count()).includes('51–100'), 'forward reopens the catalog with its params')
+  await p.goForward()
+  await settle()
+  check(path() === `${root}frage/51` && await p.locator('.topbar [aria-label="Zurück"]').count() === 1, 'forward again reopens the question over the catalog')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  check(path() === `${root}katalog?seite=2`, 'its back arrow returns to the catalog')
+  await p.locator('#list a.qlink').first().click()
+  await settle()
+  await p.reload()
+  await p.waitForSelector('.question')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  check(path() === `${root}katalog?seite=2` && (await count()).includes('51–100'), 'after reloading a question, its back arrow still returns to the same catalog page')
+  {
+    const link = await p.locator('#list a.qlink').first().boundingBox()
+    const hit = (x, y) => p.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('a.qlink') !== null, [x, y])
+    check(await hit(link.x - 6, link.y + link.height / 2) && await hit(link.x + link.width + 6, link.y + link.height / 2) && link.height >= 36,
+      'the "Nr." link has a thumb-sized hit area beyond its text')
+  }
+  await p.click('.chips button:has-text("Neu")')
+  await p.locator('#list > .pager [aria-label="Nächste Seite"]').click()
+  await p.locator('#list a.qlink').first().click()
+  await settle()
+  await p.reload()
+  await p.waitForSelector('.question')
+  await p.goBack()
+  await settle()
+  check(path() === `${root}katalog?filter=neu&seite=2` && (await count()).includes('51–100') && await p.locator('.chips button.on').innerText() === 'Neu',
+    'after reloading a question, browser back returns to the catalog with its filter and page')
+  await p.goForward()
+  await settle()
+  await p.goBack()
+  await settle()
+  check(path() === `${root}katalog?filter=neu&seite=2`, '… and that entry keeps its URL for later')
+  await p.locator('#list a.qlink').first().click()
+  await settle()
+  await p.evaluate(() => history.go(-2))
+  await settle()
+  check(await home(), 'jumping back two entries from a question over the catalog lands home at the root')
+  await p.goto(`${URL}katalog?seite=999`)
+  await p.waitForSelector('#search')
+  await settle()
+  check(path() === `${root}katalog?seite=7` && (await p.locator('#list .pager span').first().innerText()) === 'Seite 7 von 7', 'an out-of-range ?seite= shows the last page and says so in the URL')
+  await p.keyboard.press('ArrowLeft')
+  await settle()
+  check(path() === `${root}katalog?seite=6` && (await count()).includes('251–300'), 'the first page turn back from there moves one page')
+  await p.goto('about:blank')
+  await p.goto(`${URL}katalog?filter=neu&seite=2`)
+  await p.waitForSelector('#search')
+  await p.goBack()
+  await p.goForward()
+  await p.waitForSelector('#search', { timeout: 5000 }).catch(() => {})
+  await settle()
+  check(path() === `${root}katalog?filter=neu&seite=2` && (await count()).includes('51–100'), 'going forward onto a cold deep link reopens what its URL names')
+  await p.goto(`${URL}frage/21`)
+  await p.waitForSelector('.question')
+  await p.click('.question h2, .question h3')
+  await p.reload()
+  await p.waitForSelector('.question')
+  await p.goBack()
+  await p.waitForSelector('[data-action=startLearn]', { timeout: 5000 }).catch(() => {})
+  await settle()
+  check(await home(), 'after a tap on a cold deep link, its entry below is home: reload then back lands on /')
+
+  await p.goto(`${URL}frage/by-3`)
+  await p.waitForSelector('.question')
+  check((await p.locator('.question .muted').first().innerText()).includes('BY 3') && await p.locator('.answer.right').count() === 1, 'deep link /frage/by-3 shows that question with its answer')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  check(await home(), 'X on a deep-linked question goes home')
+
+  await p.goto(`${URL}gibt-es-nicht`)
+  await p.waitForSelector('[data-action=startLearn]')
+  check(await home(), 'an unknown path shows home and becomes the root')
+  await p.goto(`${URL}pruefung/3`)
+  await p.waitForSelector('[data-action=startLearn]')
+  check(await home(), '/pruefung/3 without an exam goes home')
+
+  await p.click('[data-action=startLearn]')
+  for (let i = 0; i < 2; i++) { await p.waitForTimeout(450); await p.click('[data-action=next]') }
+  await settle()
+  check(path() === `${root}lernen/3`, 'the learn URL names the current question (/lernen/3)')
+  await p.reload()
+  await p.waitForSelector('.question')
+  check(path() === `${root}lernen/3` && (await p.locator('.question .muted').first().innerText()).includes('Nr. 3'), 'a reload mid-learn keeps /lernen/3 and the same card')
+  await p.goto(`${URL}lernen/57`)
+  await p.waitForSelector('.question')
+  check((await p.locator('.question .muted').first().innerText()).includes('Nr. 57') && (await p.locator('.topbar .right').innerText()).startsWith('57 /'), 'deep link /lernen/57 opens Lernen at question 57')
+  await p.waitForTimeout(450)
+  await p.click('[data-action=next]')
+  await settle()
+  check(path() === `${root}lernen/58`, 'moving on replaces the URL with /lernen/58')
+  await ctx.close()
+}
+
+// Study features: Merken, Gemerkt filter, Gemerkte üben, Bundesland-Fragen, jump to a number, Verlauf.
+{
+  const ctx = await browser.newContext({ viewport: { width: 430, height: 932 }, isMobile: true, hasTouch: true })
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(String(e)))
+  const root = new globalThis.URL(URL).pathname
+  const path = () => { const u = new globalThis.URL(p.url()); return u.pathname + u.search }
+  const settle = () => p.waitForTimeout(350)
+  const saved = () => p.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('lid')
+    open.onsuccess = () => {
+      const get = open.result.transaction('kv').objectStore('kv').get('lid.v2')
+      get.onsuccess = () => resolve(JSON.parse(get.result))
+      get.onerror = reject
+    }
+  }))
+  await p.goto(URL)
+  await p.waitForSelector('.readiness')
+  check(await p.locator('[data-action=startMarked]').count() === 0, 'no "Gemerkte üben" before anything is marked')
+
+  await p.click('[data-action=startLearn]')
+  await settle()
+  const learnId = await p.locator('#app .question').getAttribute('data-id')
+  await p.click('.question .mark-toggle')
+  check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true' && learnId in (await saved()).marked, 'Merken on a learn card bookmarks the question (aria-pressed, saved)')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  await p.click('[data-action=browse]')
+  await p.click('.chips button:has-text("Gemerkt")')
+  await settle()
+  check(path() === `${root}katalog?filter=gemerkt` && (await p.locator('#list .count').innerText()).startsWith('1 Frage')
+    && await p.locator('#list .question').first().getAttribute('data-id') === learnId, 'the „Gemerkt“ chip lists the bookmarked question, URL filter=gemerkt')
+  await p.click('.chips button:has-text("Alle")')
+  await p.fill('#search', '21')
+  check((await p.locator('#list .question .muted').first().innerText()).startsWith('Nr. 21'), 'typing a number shows that question first')
+  await p.press('#search', 'Enter')
+  await settle()
+  check(path() === `${root}frage/21` && (await p.locator('.question .muted').first().innerText()).includes('Nr. 21'), 'search "21" + Enter opens /frage/21')
+  await p.goBack()
+  await settle()
+  check(path() === `${root}katalog?suche=21`, 'back from it returns to the catalog search')
+  await p.goBack()
+  await settle()
+
+  await p.click('[data-action=startMarked]')
+  await settle()
+  check((await p.locator('.topbar .right').innerText()).endsWith('1 / 1') && path() === `${root}ueben/1`, '"Gemerkte üben" practises the bookmarked questions')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  await p.click('[data-action=startState]')
+  await settle()
+  const stateIds = (await saved()).session.ids
+  check(stateIds.length === 10 && stateIds.every(id => id.startsWith('BY-')) && (await p.locator('.topbar .right').innerText()).endsWith('1 / 10'),
+    '"Bundesland-Fragen" starts a practice of all 10 Bayern questions')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+
+  await p.click('[data-action=startExam]')
+  await settle()
+  check(await p.locator('.question .mark-toggle').count() === 0, 'the exam has no Merken switch')
+  await p.locator('[data-action=choose]').first().click()
+  await p.click('[data-action=askSubmit]')
+  await p.click('[data-action=submit]')
+  await p.waitForSelector('.score')
+  await p.click('[data-action=leave]')
+  await settle()
+  check(await p.locator('.readiness svg.trend').count() === 1, 'after an exam the Prüfungsreife card shows its score line')
+  await p.click('a.more')
+  await settle()
+  check(path() === `${root}verlauf` && await p.locator('.history li').count() === 1 && await p.locator('.chart svg.trend').count() === 1, '„Alle anzeigen“ opens /verlauf with the exam and its chart')
+  {
+    const odds = await p.locator('.chart .odds').innerText()
+    check(odds.includes('Letzte Prüfung') && !odds.includes('letzten 1'), '/verlauf with one exam says „Letzte Prüfung“, not „Schnitt der letzten 1“')
+  }
+  await p.goBack()
+  await settle()
+  check(await p.locator('[data-action=startLearn]').count() === 1 && path() === root, 'back from /verlauf returns home')
+  await p.goto(`${URL}verlauf`)
+  await p.waitForSelector('.chart')
+  await p.click('.topbar [data-action=leave]')
+  await settle()
+  check(await p.locator('[data-action=startLearn]').count() === 1 && path() === root, 'X on a deep-linked /verlauf goes home')
+  await ctx.close()
+}
 
 // Touch navigation, as on the iPhone home-screen app: swipe between cards, swipe in from the edge to close,
 // swipe a zoomed image down. Real touch input through the DevTools protocol, so the page sees genuine pointer events.
@@ -269,6 +507,22 @@ check((await text('header')).includes('310'), 'app works offline')
   await p.goBack()
   await p.waitForTimeout(300)
   check(await p.locator('[data-action=browse]').count() === 1, 'back again closes the catalog')
+  // The catalog list turns pages with a sideways swipe; up and down stays scrolling.
+  await p.click('[data-action=browse]')
+  await p.fill('#search', '')
+  await p.waitForTimeout(400)
+  const range = () => p.locator('#list .count').innerText()
+  await swipe(330, 600, 80, 605)
+  check((await range()).includes('51–100') && new globalThis.URL(p.url()).search === '?seite=2', 'swiping the catalog list left turns to the next page')
+  await swipe(100, 600, 360, 605)
+  check((await range()).includes('1–50'), 'swiping right turns back')
+  await swipe(100, 600, 360, 605)
+  check((await range()).includes('1–50'), 'on the first page a right swipe only stretches')
+  const top = await p.evaluate(() => scrollY)
+  await swipe(215, 700, 220, 300, 12)
+  check(await p.evaluate(() => scrollY) > top + 100 && (await range()).includes('1–50'), 'a vertical drag on the list scrolls and keeps the page')
+  await p.goBack()
+  await p.waitForTimeout(300)
   // A dialog has its own back step: back closes the submit dialog, the exam stays and back still works after.
   await p.click('[data-action=startExam]')
   await p.waitForTimeout(450)
@@ -329,6 +583,20 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 932, height: 430, isMob
     await p.locator('#list div.answer img').first().click()
     await p.click('.zoom-close')
     check(await p.locator('#zoom').isHidden(), `${where}: the zoom has a close button`)
+    await p.click('.topbar [data-action=leave]')
+    await p.click('[data-action=startLearn]')
+    await p.keyboard.press('m')
+    check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true', `${where}: M marks the learn card`)
+    await p.keyboard.press('b')
+    check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'false', `${where}: B on a learn card toggles it back`)
+    await p.keyboard.press('Tab')
+    await p.focus('.question .mark-toggle')
+    await p.keyboard.press(' ')
+    check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'true'
+      && await p.evaluate(() => document.activeElement?.matches('.question .mark-toggle') === true), `${where}: Space on Merken keeps focus on the switch`)
+    await p.keyboard.press('Enter')
+    check(await p.locator('.question .mark-toggle').getAttribute('aria-pressed') === 'false'
+      && await p.evaluate(() => document.activeElement?.matches('.question .mark-toggle') === true), `${where}: Enter on Merken toggles it back and keeps focus`)
   }
   await ctx.close()
 }

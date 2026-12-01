@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import { describe, expect, it } from '@effect/vitest'
 import { initialState } from '../domain/app'
 import type { AppState } from '../domain/model'
-import { Store, storageLayer } from './Store'
+import { Store, exportBackup, importBackup, storageLayer } from './Store'
 
 const memory = (seed?: string) => {
   const data = new Map<string, string>(seed === undefined ? [] : [['lid.v2', seed]])
@@ -14,6 +14,7 @@ const sample: AppState = {
   state: 'BE',
   progress: { 'general-001': { c: 2, w: 1, st: 2, t: 10 } },
   exams: [{ date: 1, score: 20, total: 33, state: 'BE' }],
+  marked: { 'BE-03': 7 },
 }
 
 type Storage = ReturnType<typeof memory>
@@ -60,5 +61,36 @@ describe('Store after a schema change', () => {
       yield* withStore(storage, store => store.save(loaded))
       const kept = [...['lid.v2', 'lid.v2.backup']].map(k => storage.getItem(k)).some(v => v?.includes('"c":5'))
       expect(kept).toBe(true)
+    }))
+})
+
+describe('bookmarks in storage', () => {
+  it.effect('data saved before bookmarks existed loads with none marked', () =>
+    Effect.gen(function* () {
+      const old = JSON.stringify({
+        state: 'BE', progress: { 'general-001': { c: 1, w: 0, st: 1, t: 1 } }, exams: [], read: { 'general-002': 3 }, session: null,
+      })
+      const loaded = yield* withStore(memory(old), store => store.load)
+      expect(loaded.marked).toEqual({})
+      expect(loaded.read).toEqual({ 'general-002': 3 })
+      expect(loaded.progress['general-001']?.c).toBe(1)
+    }))
+
+  it.effect('saving and loading keeps them', () =>
+    Effect.gen(function* () {
+      const storage = memory()
+      yield* withStore(storage, store => store.save(sample))
+      expect((yield* withStore(storage, store => store.load)).marked).toEqual({ 'BE-03': 7 })
+    }))
+
+  it.effect('a backup file round-trips them', () =>
+    Effect.gen(function* () {
+      expect(yield* importBackup(exportBackup(sample))).toEqual(sample)
+    }))
+
+  it.effect('an old backup file without them still imports', () =>
+    Effect.gen(function* () {
+      const file = JSON.stringify({ app: 'lid-trainer', version: 1, state: { state: 'BY', progress: {}, exams: [], read: {}, session: null } })
+      expect((yield* importBackup(file)).marked).toEqual({})
     }))
 })

@@ -74,6 +74,8 @@ export const AppState = Schema.Struct({
   exams: Schema.Array(ExamRecord),
   /** Questions read in learn mode, with when they were read (epoch ms). */
   read: Schema.Record(Schema.String, Schema.Finite),
+  /** Bookmarked questions ("Merken"), with when they were marked (epoch ms). */
+  marked: Schema.Record(Schema.String, Schema.Finite),
   session: Schema.NullOr(Session),
 })
 export type AppState = typeof AppState.Type

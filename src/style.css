@@ -219,6 +219,12 @@ select {
 .question { padding: 20px 18px 18px; }
 .question .meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 10px; }
 .question .meta p { letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+/* "Nr. 21" in the catalog opens that question on its own page (/frage/21). */
+.question .meta a.qlink { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; padding: 10px 0; }
+.question .meta a.qlink { position: relative; }
+/* A 40px tap target on touch without moving the meta row (same trick as .en-toggle and .mark-toggle). */
+.question .meta a.qlink::before { content: ""; position: absolute; inset: -2px -8px; }
+.question .meta a.qlink:hover { color: var(--ink); text-decoration-color: currentColor; }
 .question h2, .question h3 { font-weight: 500; line-height: 1.38; margin: 0 0 18px; overflow-wrap: break-word; }
 .question h2 { font-size: 1.36rem; }
 .question h3 { font-size: 1.16rem; }
@@ -298,6 +304,8 @@ input[type=search] {
 }
 input[type=search]::placeholder { color: var(--faint); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+/* Six filters: two even rows of three on a phone rather than five and a straggler. */
+@media (max-width: 559px) { .chips { display: grid; grid-template-columns: repeat(3, 1fr); } .chips button { padding: 0 8px; } }
 .chips button { min-height: 36px; padding: 0 15px; border-radius: 999px; font-size: .9rem; background: transparent; }
 .chips button.on { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
 .count { margin: 0 2px 12px; }
@@ -448,3 +456,59 @@ input[type=search]::-webkit-search-cancel-button {
 #list > .pager { margin: 8px 0 4px; }
 #list > .pager button { width: 48px; height: 48px; }
 .list-head .pager span { display: none; }
+
+/* ---------- Prüfungsreife (home) ---------- */
+.readiness { padding: 18px 20px 16px; }
+.ready-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+.eyebrow { font: 600 .74rem/1.2 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+.expect { font-family: var(--serif); color: var(--muted); font-size: 1rem; font-variant-numeric: lining-nums; }
+.expect i { font-style: normal; font-size: 1.3rem; color: var(--faint); margin-right: 4px; }
+.expect b { font-size: 2.1rem; font-weight: 500; line-height: 1; color: var(--ink); letter-spacing: -.02em; margin-right: 4px; }
+.spark { flex: none; width: 112px; display: flex; justify-content: flex-end; }
+.spark .trend { width: 112px; height: 44px; }
+.spark .none { max-width: 13ch; text-align: right; line-height: 1.35; color: var(--faint); }
+.odds { display: grid; gap: 6px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.odds div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.odds dt { color: var(--muted); font-size: .86rem; }
+.odds dt small { color: var(--faint); font-size: .78rem; margin-left: 2px; }
+.odds dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* Exam scores as an ink line between the two pass marks (15 dashed, 17 dashed green). */
+.trend { display: block; overflow: visible; }
+.trend line { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.trend line.citizen { stroke: var(--right-line); }
+.trend polyline { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.trend circle { fill: var(--right); stroke: var(--raised); stroke-width: 1; }
+.trend circle.fail { fill: var(--raised); stroke: var(--wrong); stroke-width: 1.4; }
+.trend text { fill: var(--faint); font: 600 10px var(--sans); text-anchor: end; }
+
+/* Card title with a quiet link on the right ("Alle anzeigen"). */
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.card-head h2 { margin: 0; }
+.more { color: var(--accent); font-size: .9rem; text-decoration: none; padding: 12px 0; margin: -12px 0; }
+.more:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- Verlauf ---------- */
+.page-head { padding: 4px 2px 22px; }
+.page-head p { margin-top: 6px; }
+.chart { padding: 22px 20px 16px; }
+.chart .trend { width: 100%; max-width: 460px; height: auto; margin: 0 auto; }
+
+/* ---------- Merken ---------- */
+.question .meta .tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.mark-toggle {
+  position: relative; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--faint); display: grid; place-items: center;
+}
+.mark-toggle::before { content: ""; position: absolute; inset: -6px; }
+.mark-toggle .ic { width: 20px; height: 20px; }
+.mark-toggle.on { color: var(--accent); }
+.mark-toggle.on .ic path { fill: currentColor; }
+@media (hover: hover) and (pointer: fine) {
+  .mark-toggle:not(.on):hover { color: var(--ink); background: transparent; }
+}
+
+/* ---------- catalog: swipe between pages ---------- */
+#list { touch-action: pan-y; }
+#list[data-from=next] { animation: from-next .2s var(--ease) both; }
+#list[data-from=prev] { animation: from-prev .2s var(--ease) both; }

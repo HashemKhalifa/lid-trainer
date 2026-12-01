@@ -1,9 +1,12 @@
 import { type Direction, SWIPE, classifySwipe } from '../domain/nav'
 
 export interface SwipeHost {
-  /** The question card on screen, if any. It follows the finger. */
-  readonly card: () => HTMLElement | null
-  /** Whether the card can move this way. If not, it only stretches a little and springs back. */
+  /**
+   * What follows the finger, if anything is on screen: the question card in a session, or the catalog's
+   * list (where a swipe turns the page). It needs `touch-action: pan-y` so the browser leaves sideways drags to us.
+   */
+  readonly surface: () => HTMLElement | null
+  /** Whether it can move this way. If not (first/last card or page), it only stretches a little and springs back. */
   readonly canMove: (dir: Direction) => boolean
   readonly onSwipe: (dir: Direction) => void
 }
@@ -31,7 +34,8 @@ const reset = (el: HTMLElement) => {
 const rubber = (d: number, width: number) => (1 - 1 / ((Math.abs(d) * 0.55) / width + 1)) * width * Math.sign(d)
 
 /**
- * Left/right swipes on the question card move between questions; vertical drags stay native scrolling.
+ * Left/right swipes on the question card move between questions (on the catalog list, between pages);
+ * vertical drags stay native scrolling.
  * Going back (closing a view) is left to the system: iOS edge swipe, Android back, the browser's back button.
  * Mouse input is left alone, because desktop has keys and buttons. Returns whether a click ends a swipe.
  */
@@ -48,7 +52,7 @@ export const installSwipes = (host: SwipeHost): (() => boolean) => {
     // The left edge belongs to the system back swipe.
     if (e.clientX <= SWIPE.edge) return
     const target = e.target as HTMLElement
-    const el = host.card()
+    const el = host.surface()
     if (!el || !el.contains(target) || target.closest('input, select')) return
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, el, locked: null, dx: 0, dy: 0 }
   })

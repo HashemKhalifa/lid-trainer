@@ -11,10 +11,12 @@ export type Action =
   | { readonly type: 'tick'; readonly now: number }
   | { readonly type: 'leave' }
   | { readonly type: 'restore'; readonly state: AppState }
+  | { readonly type: 'toggleMark'; readonly id: string; readonly now: number }
 
-export const initialState: AppState = { state: 'BY', progress: {}, exams: [], read: {}, session: null }
+export const initialState: AppState = { state: 'BY', progress: {}, exams: [], read: {}, marked: {}, session: null }
 
-const MAX_EXAM_HISTORY = 20
+/** Enough for the Verlauf page's trend; older attempts say little about readiness today. */
+export const MAX_EXAM_HISTORY = 50
 
 const record = (progress: Progress, id: string, correct: boolean, now: number): Progress => {
   const e = progress[id] ?? { c: 0, w: 0, st: 0, t: 0 }
@@ -48,6 +50,11 @@ export const update = (byId: ReadonlyMap<string, Question>) => {
     if (action.type === 'setState') return { ...state, state: action.state }
     if (action.type === 'leave') return { ...state, session: null }
     if (action.type === 'restore') return { ...action.state, session: null }
+    // Bookmarks are independent of any session, so they work on a result screen or in the catalog too.
+    if (action.type === 'toggleMark') {
+      const { [action.id]: was, ...rest } = state.marked
+      return { ...state, marked: was === undefined ? { ...state.marked, [action.id]: action.now } : rest }
+    }
     if (action.type === 'start') {
       if (action.ids.length === 0) return state
       const deadline = action.mode === 'exam' ? action.now + EXAM.minutes * 60_000 : null

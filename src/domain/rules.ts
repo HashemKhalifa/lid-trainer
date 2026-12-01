@@ -39,28 +39,91 @@ export const composeExam = (questions: ReadonlyArray<Question>, state: StateCode
     return [...general, ...local]
   })
 
-const RANK: Record<Status, number> = { weak: 0, new: 1, learning: 2, mastered: 3 }
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 
 /**
- * Missed questions first, then untested ones (those already read in Lernen before unread ones),
- * then the ones answered longest ago. Ties break randomly.
+ * How long a question rests after it was last answered, by current correct streak: a miss (0) is due
+ * again at once, then 10 minutes (same session), 1, 3, 7, 16 and 35 days, roughly doubling like
+ * Leitner boxes. Streaks past 6 keep the 35-day interval.
+ */
+export const INTERVALS = [0, 10 * MINUTE, DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY] as const
+
+const intervalOf = (entry: Entry) => INTERVALS[Math.min(entry.st, INTERVALS.length - 1)]!
+
+export const dueAt = (entry: Entry) => entry.t + intervalOf(entry)
+export const isDue = (entry: Entry, now: number) => now >= dueAt(entry)
+
+/**
+ * Sort key for practice, smaller first. Groups:
+ * 0. missed last time (oldest miss first);
+ * 1. due reviews, most overdue *relative to their interval* first, so a 10-minute card 20 minutes late
+ *    outranks a 35-day card a day late;
+ * 2. never answered, those already read in Lernen before unread ones;
+ * 3. not yet due, the one falling due soonest first (only reached when everything else is used up).
+ */
+const practiceKey = (q: Question, progress: Progress, read: Readonly<Record<string, number>>, now: number) => {
+  const entry = progress[q.id]
+  if (entry === undefined) return [2, q.id in read ? 0 : 1] as const
+  if (entry.st === 0) return [0, entry.t] as const
+  if (isDue(entry, now)) return [1, -(now - dueAt(entry)) / intervalOf(entry)] as const
+  return [3, dueAt(entry)] as const
+}
+
+/** The whole pool in practice priority. Shuffled before a stable sort, so ties break randomly. */
+const practiceOrder = (
+  pool: ReadonlyArray<Question>,
+  progress: Progress,
+  read: Readonly<Record<string, number>>,
+  now: number,
+) =>
+  Random.shuffle(pool).pipe(Effect.map(shuffled =>
+    shuffled
+      .map(q => ({ q, k: practiceKey(q, progress, read, now) }))
+      .sort((x, y) => x.k[0] - y.k[0] || x.k[1] - y.k[1])
+      .map(x => x.q)))
+
+/**
+ * Spaced repetition for Üben: picks the `n` questions that need practice most (see `practiceKey`), then
+ * shuffles them so a session does not open with a block of misses. `now` is passed in: no hidden clock.
  */
 export const smartPick = (
   pool: ReadonlyArray<Question>,
   progress: Progress,
   read: Readonly<Record<string, number>>,
   n: number,
+  now: number,
 ) =>
   Effect.gen(function* () {
-    const shuffled = yield* Random.shuffle(pool)
-    const key = (q: Question) => {
-      const entry = progress[q.id]
-      return [RANK[statusOf(entry)], entry === undefined && !(q.id in read) ? 1 : 0, entry?.t ?? 0] as const
-    }
-    const chosen = shuffled
-      .map(q => ({ q, k: key(q) }))
-      .sort((x, y) => x.k[0] - y.k[0] || x.k[1] - y.k[1] || x.k[2] - y.k[2])
-      .slice(0, n)
-      .map(x => x.q)
+    const chosen = (yield* practiceOrder(pool, progress, read, now)).slice(0, n)
     return yield* draw(chosen, n)
   })
+
+/**
+ * Practise the ten questions of one Bundesland. All of them are always included, so here the order is
+ * what is smart: practice priority, missed ones first, not shuffled.
+ */
+export const statePractice = (
+  questions: ReadonlyArray<Question>,
+  state: StateCode | null,
+  progress: Progress,
+  read: Readonly<Record<string, number>>,
+  now: number,
+) =>
+  state === null
+    ? Effect.succeed<ReadonlyArray<string>>([])
+    : practiceOrder(questions.filter(q => q.state === state), progress, read, now).pipe(
+      Effect.map((ordered): ReadonlyArray<string> => ordered.map(q => q.id)))
+
+/** Catalog filter: a learning status, bookmarked, or everything. */
+export type CatalogFilter = Status | 'marked' | 'all'
+
+export const matchesFilter = (
+  id: string,
+  filter: CatalogFilter,
+  progress: Progress,
+  marked: Readonly<Record<string, number>>,
+) =>
+  filter === 'all' ? true
+    : filter === 'marked' ? id in marked
+    : statusOf(progress[id]) === filter
