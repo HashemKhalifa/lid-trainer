@@ -160,6 +160,8 @@ await en.close()
 // Appearance: Dunkel/Hell override the system setting, survive a reload, Automatisch follows it again.
 {
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const sizes = await page.locator('.theme button').evaluateAll(bs => bs.map(b => b.getBoundingClientRect()).map(r => [r.width, r.height]))
+  check(sizes.length === 3 && sizes.every(([w, h]) => w === h && w >= 36), 'appearance icons are round buttons (width equals height)')
   await page.emulateMedia({ colorScheme: 'light' })
   const light = await bg()
   await page.click('[data-action=setTheme][data-arg=dark]')

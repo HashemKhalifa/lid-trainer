@@ -361,7 +361,7 @@ input[type=search]::placeholder { color: var(--faint); }
 .home-top { display: flex; align-items: center; justify-content: space-between; margin: -6px 0 10px; }
 .home-top .flag { margin-bottom: 0; }
 .theme { display: flex; gap: 2px; padding: 3px; background: var(--fill); border: 1px solid var(--line); border-radius: 999px; }
-.theme button { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--faint); }
+.theme button { width: 38px; height: 38px; min-height: 0; min-width: 0; aspect-ratio: 1; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--faint); }
 .theme button.on { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong); }
 .theme .ic { width: 18px; height: 18px; }
 .theme .half { fill: currentColor; stroke: none; }
