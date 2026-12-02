@@ -153,6 +153,9 @@ const enToggle = (on: boolean) =>
  * a German voice (html.can-speak), so it never shifts anything and is never a button that does nothing. The app
  * marks it pressed while it reads (aria-pressed, icon, tooltip „Stopp“; the name stays „Vorlesen“) without redrawing the card.
  */
+/** Vorlesen is switched off until recorded natural voices replace the browser's robotic one; the code stays ready. */
+export const AUDIO = false
+
 const speakToggle = (id: string) =>
   `<button class="speak-toggle" ${act('speak', id)} aria-pressed="false" aria-label="Vorlesen" title="Vorlesen">${icon('speaker')}${icon('stop')}</button>`
 
@@ -162,7 +165,7 @@ const markToggle = (id: string, on: boolean) =>
 export const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
   const heading = o.heading ?? 'h2'
   const en = o.en && o.prefs.en ? o.en : undefined
-  const tools = (o.speak ? speakToggle(q.id) : '') + (o.marked === undefined ? '' : markToggle(q.id, o.marked))
+  const tools = (o.speak && AUDIO ? speakToggle(q.id) : '') + (o.marked === undefined ? '' : markToggle(q.id, o.marked))
     + (o.en && o.toggle !== false ? enToggle(o.prefs.en) : '')
   // A photo credit is printed under the question, not inside its heading.
   const { text, credit } = splitCredit(q.q)
@@ -365,7 +368,7 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted:
 const SPEAK_KEY = '<kbd>V</kbd> vorlesen'
 const keys = (...parts: ReadonlyArray<string>) => {
   const listed = parts.filter(p => p !== SPEAK_KEY).join(' · ')
-  const speak = parts.includes(SPEAK_KEY) ? `<span class="speak-key"> · ${SPEAK_KEY}</span>` : ''
+  const speak = AUDIO && parts.includes(SPEAK_KEY) ? `<span class="speak-key"> · ${SPEAK_KEY}</span>` : ''
   return `<p class="kbd-hint small center">${listed}${speak}<span> · <kbd>Esc</kbd> schließen</span></p>`
 }
 

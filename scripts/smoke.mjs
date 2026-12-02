@@ -948,7 +948,14 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 932, height: 430, isMob
 
 // Vorlesen: the speaker button on Lernen, Üben and question cards. Headless Chrome has no dependable voices, so a
 // stand-in speechSynthesis records what the app reads (each piece "lasts" __pieceMs) and how it is cut off.
-{
+// Switched off for now (AUDIO in src/ui/view.ts): then no page may show the button.
+const AUDIO = (await (await fetch(`${URL}frage/21`)).text()).includes('speak-toggle')
+if (!AUDIO) {
+  const p = await context.newPage()
+  await p.goto(`${URL}frage/21`)
+  check(await p.locator('.speak-toggle').count() === 0, 'Vorlesen is switched off: no speaker button')
+  await p.close()
+} else {
   const fakeSpeech = ({ voices }) => {
     const queue = []
     window.__spoken = []

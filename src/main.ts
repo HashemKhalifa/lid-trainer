@@ -805,7 +805,7 @@ const program = Effect.gen(function* () {
     const key = e.key.toLowerCase()
     if (screen._tag === 'question' && (key === 'm' || key === 'b')) return actions.toggleMark!(screen.id)
     // V liest vor (or stops), wherever the card has the speaker button: not in the exam.
-    if (key === 'v') {
+    if (key === 'v' && view.AUDIO) {
       const card = speakable()
       if (card) toggleSpeak(card.id)
       return

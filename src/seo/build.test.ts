@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import IMAGE_SIZES from '../ui/image-sizes.json'
-import { APP_TITLE } from '../ui/view'
+import { APP_TITLE, AUDIO } from '../ui/view'
 import { buildSite, decodeData } from './build'
 import { SITE } from './site'
 
@@ -152,7 +152,8 @@ describe('the prerendered site (real data)', () => {
   })
 
   it('a question page keeps the Vorlesen button\'s room in its markup, as the app draws it; the static lists have none', () => {
-    expect(byFile.get('frage/21.html')).toContain('<button class="speak-toggle" data-action="speak" data-arg="general-021" aria-pressed="false" aria-label="Vorlesen"')
+    if (!AUDIO) expect(byFile.get('frage/21.html')).not.toContain('speak-toggle')
+    else expect(byFile.get('frage/21.html')).toContain('<button class="speak-toggle" data-action="speak" data-arg="general-021" aria-pressed="false" aria-label="Vorlesen"')
     for (const file of ['katalog.html', 'bundesland/bayern.html', 'thema/geschichte.html']) expect(byFile.get(file), file).not.toContain('speak-toggle')
   })
 
