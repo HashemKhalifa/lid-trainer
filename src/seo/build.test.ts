@@ -29,7 +29,8 @@ describe('the prerendered site (real data)', () => {
 
   it('lists exactly the indexable pages in the sitemap, home and /en/ as a hreflang pair', () => {
     const sitemap = byFile.get('sitemap.xml')!
-    expect(sitemap.match(/<loc>/g)).toHaveLength(2 + 460 + 1 + 16 + 7 + 460 + 16 + 1)
+    expect(sitemap.match(/<loc>/g)).toHaveLength(2 + 460 + 1 + 16 + 7 + 1 + 460 + 16 + 1)
+    expect(sitemap).toContain(`<loc>${SITE}fragen-pdf</loc>`)
     expect(sitemap).toContain(`<loc>${SITE}frage/by-3</loc>`)
     expect(sitemap).toContain(`<loc>${SITE}en/question/by-3</loc>`)
     expect(sitemap).not.toContain('lernen')
@@ -78,6 +79,25 @@ describe('the prerendered site (real data)', () => {
     expect(home).toContain('href="katalog"')
     expect(home.match(/href="bundesland\//g)).toHaveLength(16)
     expect(home.match(/href="thema\//g)).toHaveLength(7)
+  })
+
+  it('the PDF list (/fragen-pdf): static, indexable without a hreflang pair, a link to each of the 16 PDFs', () => {
+    const page = byFile.get('fragen-pdf.html')!
+    expect(page).toContain('data-prerendered="static"')
+    expect(page).toContain(`<link rel="canonical" href="${SITE}fragen-pdf">`)
+    expect(page).not.toContain('hreflang=')
+    expect(page.match(/<h1[\s>]/g)).toHaveLength(1)
+    const pdfs = [...page.matchAll(/href="(pdf\/einbuergerungstest-[a-z-]+\.pdf)" type="application\/pdf" target="_blank" rel="noopener"/g)].map(m => m[1])
+    expect(new Set(pdfs).size).toBe(16)
+    expect(pdfs).toContain('pdf/einbuergerungstest-baden-wuerttemberg.pdf')
+    expect(page).toMatch(/Stand \d{2}\.\d{2}\.\d{4}\./)
+  })
+
+  it('home, the catalog and each Bundesland page link the PDFs', () => {
+    expect(byFile.get('index.html')).toContain('href="fragen-pdf"')
+    expect(byFile.get('katalog.html')).toContain('href="fragen-pdf"')
+    expect(byFile.get('bundesland/bayern.html')).toContain('href="pdf/einbuergerungstest-bayern.pdf"')
+    expect(byFile.get('bundesland/bayern.html')).toContain('href="fragen-pdf"')
   })
 
   it('every question image has a known size', () => {
@@ -129,6 +149,11 @@ describe('the prerendered site (real data)', () => {
     expect(byFile.get('frage/21.html')).toMatch(/alt="Bild 1: Bild 1 zeigt das Bundeswappen[^"]*"/)
     expect(byFile.get('katalog.html')).toMatch(/Antwort:<\/span> Bild 1 – Bild 1 zeigt das Bundeswappen/)
     expect(byFile.get('en/catalog.html')).toMatch(/Answer:<\/span> Image 1 – /)
+  })
+
+  it('a question page keeps the Vorlesen button\'s room in its markup, as the app draws it; the static lists have none', () => {
+    expect(byFile.get('frage/21.html')).toContain('<button class="speak-toggle" data-action="speak" data-arg="general-021" aria-pressed="false" aria-label="Vorlesen"')
+    for (const file of ['katalog.html', 'bundesland/bayern.html', 'thema/geschichte.html']) expect(byFile.get(file), file).not.toContain('speak-toggle')
   })
 
   it('an English page shows the German original only where it differs', () => {

@@ -12,10 +12,10 @@ import { esc } from '../ui/html'
 /** The live app root. Canonical URLs, hreflang, og:url and the sitemap are absolute against it. */
 export const SITE = 'https://hashemkhalifa.github.io/lid-trainer/'
 /**
- * <lastmod> of every sitemap entry: the day the pages' content last changed (the explanations arrived).
+ * <lastmod> of every sitemap entry: the day the pages' content last changed (the printable PDFs and their links arrived).
  * Bump it with the content, never per build, or search engines learn to ignore it.
  */
-export const CONTENT_DATE = '2026-12-01'
+export const CONTENT_DATE = '2026-12-02'
 const BRAND = 'LiD Trainer'
 const OG_IMAGE = `${SITE}og-image.png`
 

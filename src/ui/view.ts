@@ -1,10 +1,11 @@
-import type { AppState, Choice, Explanation, Question, Session, Translation } from '../domain/model'
+import type { AppState, Choice, Explanation, Question, Session, StateCode, Translation } from '../domain/model'
 import { STATES } from '../domain/model'
 import { crumbsOf, neighbours, related } from '../domain/links'
 import { EXAM, MASTERED_STREAK, PRACTICE_SIZE, type CatalogFilter, type Status, poolFor, statusOf, verdict } from '../domain/rules'
 import { paginate } from '../domain/nav'
 import { examTrend, readiness } from '../domain/readiness'
-import { formatRoute, isTopic, stateSlug, topicSlug } from '../domain/route'
+import { type DailyPlan, dailyPlan, dayOf, formatDay, formatGermanDay } from '../domain/plan'
+import { formatRoute, isTopic, pdfPath, stateSlug, topicSlug } from '../domain/route'
 import { searchCatalog } from '../domain/search'
 import { answerText, firstSentence, splitCredit } from '../domain/text'
 import { esc } from './html'
@@ -69,6 +70,13 @@ const ICONS = {
   bookmark: 'M7 3.8h10v16.4l-5-3.9-5 3.9z',
   // Bundesland-Fragen: a coat-of-arms shield.
   shield: 'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1z',
+  // Prüfungstermin: a calendar page.
+  calendar: 'M5 6.5h14v13H5zM5 10.5h14M9 4v4M15 4v4',
+  // Vorlesen: a loudspeaker with two sound waves; while it reads, a stop square.
+  speaker: 'M4.5 9.5h3.2L12 5.8v12.4l-4.3-3.7H4.5zM15.3 9.2a4 4 0 0 1 0 5.6M17.8 6.7a7.5 7.5 0 0 1 0 10.6',
+  stop: 'M8 8h8v8H8z',
+  // Als PDF: a page with a folded corner and lines of text.
+  document: 'M6.5 3.5h7.5l3.5 3.5v13.5h-11zM14 3.5V7h3.5M9 11.5h6M9 14.5h6M9 17.5h4',
 } as const
 export const icon = (name: keyof typeof ICONS) =>
   `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${name === 'system' ? '<path class="half" d="M12 4a8 8 0 0 0 0 16z"/>' : ''}<path d="${ICONS[name]}"/></svg>`
@@ -126,6 +134,8 @@ interface CardOptions {
   readonly toggle?: boolean
   /** Whether the question is bookmarked; leave out for no Merken switch (the exam has none). */
   readonly marked?: boolean
+  /** A Vorlesen button (Lernen, Üben, a question page; never in the exam, which has no audio either). */
+  readonly speak?: boolean
   /** More inside the card, after the answers (the explanation on a Bundesland page). */
   readonly after?: string
   /**
@@ -138,13 +148,22 @@ interface CardOptions {
 const enToggle = (on: boolean) =>
   `<button class="en-toggle ${on ? 'on' : ''}" ${act('toggleEn')} aria-pressed="${on}" aria-label="Englische Übersetzung zeigen">EN</button>`
 
+/**
+ * Vorlesen. Always in the markup, the same on a prerendered page and in the app; it shows only once the app has found
+ * a German voice (html.can-speak), so it never shifts anything and is never a button that does nothing. The app
+ * marks it pressed while it reads (aria-pressed, icon, tooltip „Stopp“; the name stays „Vorlesen“) without redrawing the card.
+ */
+const speakToggle = (id: string) =>
+  `<button class="speak-toggle" ${act('speak', id)} aria-pressed="false" aria-label="Vorlesen" title="Vorlesen">${icon('speaker')}${icon('stop')}</button>`
+
 const markToggle = (id: string, on: boolean) =>
   `<button class="mark-toggle ${on ? 'on' : ''}" ${act('toggleMark', id)} aria-pressed="${on}" aria-label="Merken" title="Merken">${icon('bookmark')}</button>`
 
 export const card = (q: Question, meta: string, mode: AnswerMode, o: CardOptions) => {
   const heading = o.heading ?? 'h2'
   const en = o.en && o.prefs.en ? o.en : undefined
-  const tools = (o.marked === undefined ? '' : markToggle(q.id, o.marked)) + (o.en && o.toggle !== false ? enToggle(o.prefs.en) : '')
+  const tools = (o.speak ? speakToggle(q.id) : '') + (o.marked === undefined ? '' : markToggle(q.id, o.marked))
+    + (o.en && o.toggle !== false ? enToggle(o.prefs.en) : '')
   // A photo credit is printed under the question, not inside its heading.
   const { text, credit } = splitCredit(q.q)
   const shows = mode.kind === 'reveal' && o.explanation ? firstSentence(o.explanation) : null
@@ -199,7 +218,7 @@ const trendChart = (scores: ReadonlyArray<number>, z: ChartSize, label: string) 
 }
 
 /** "Prüfungsreife": what today's progress would likely score in the real exam, and how the last ones went. */
-const readinessCard = (state: AppState, catalog: Catalog) => {
+const readinessCard = (state: AppState, catalog: Catalog, plan: string) => {
   const r = readiness(catalog.questions, state.progress, state.state)
   const trend = examTrend(state.exams)
   const spark = trend.scores.length
@@ -215,7 +234,64 @@ const readinessCard = (state: AppState, catalog: Catalog) => {
         <div><dt>Einbürgerung <small>ab ${EXAM.passCitizenship}</small></dt><dd>${percent(r.pCitizenship)}</dd></div>
         <div><dt>Bestanden <small>ab ${EXAM.passLiD}</small></dt><dd>${percent(r.pLiD)}</dd></div>
       </dl>
+      ${plan}
     </section>`
+}
+
+/** Home's clock and the open exam-date form; kept outside AppState (the form is only on screen). */
+export interface PlanView {
+  readonly now: number
+  readonly editingExam: boolean
+}
+
+const daysWord = (n: number) => (n === 1 ? 'morgen' : `noch ${n} Tage`)
+
+/** Today's share towards the exam: the goal, how much of it is done, and the way in. */
+const goalBlock = (p: DailyPlan, canExam: boolean) => {
+  if (p.goal === 0) {
+    return `<div class="goal"><p><span>Tagesziel: <b>Nur wiederholen</b></span><span class="muted">heute ${p.doneToday} geschafft</span></p>
+      <p class="muted small">Für heute ist nichts mehr offen. Eine Probeprüfung zeigt, wo du stehst.</p>
+      ${canExam ? `<button class="goal-go" ${act('startExam')}>Probeprüfung starten</button>` : ''}</div>`
+  }
+  const done = Math.min(p.doneToday, p.goal)
+  const reached = p.remaining === 0
+  return `<div class="goal${reached ? ' reached' : ''}">
+      <p><span>Tagesziel: <b>${plural(p.goal, 'Frage', 'Fragen')}</b></span><span class="muted">heute ${p.doneToday} geschafft</span></p>
+      <div class="goalbar" role="progressbar" aria-label="Tagesziel" aria-valuemin="0" aria-valuemax="${p.goal}" aria-valuenow="${done}"><i style="--done:${(done / p.goal).toFixed(4)}"></i></div>
+      ${reached ? '<p class="muted small">Geschafft für heute. Morgen geht es weiter.</p>'
+        : `<button class="goal-go" ${act('startGoal')}>${p.remaining === p.goal ? 'Tagesziel üben' : 'Weiter üben'} · ${plural(p.remaining, 'Frage', 'Fragen')}</button>`}
+    </div>`
+}
+
+/**
+ * Prüfungstermin and Tagesziel, at the foot of the Prüfungsreife card: a quiet link while no date is set,
+ * the native date field (the iOS wheel) while editing, otherwise the countdown and today's goal.
+ */
+const planBlock = (state: AppState, catalog: Catalog, v: PlanView) => {
+  const today = dayOf(v.now)
+  if (v.editingExam) {
+    return `<form class="plan plan-edit" data-form="examDate">
+        <label class="plan-field"><span>Prüfungstermin</span>
+          <input type="date" id="exam-date" name="date" required min="${formatDay(today)}" value="${esc(state.examDate ?? '')}"></label>
+        <div class="row"><button type="button" ${act('cancelExamDate')}>Abbrechen</button><button type="submit" class="primary">Speichern</button></div>
+        ${state.examDate ? `<button type="button" class="plan-remove" ${act('clearExamDate')}>Termin entfernen</button>` : ''}
+      </form>`
+  }
+  const p = dailyPlan(poolFor(catalog.questions, state.state), state.progress, state.read, state.examDate, v.now)
+  if (p === null) {
+    return `<div class="plan"><button class="plan-set" ${act('editExamDate')}>${icon('calendar')}<span>Prüfungstermin eintragen</span></button></div>`
+  }
+  const day = formatGermanDay(p.exam, today)
+  const change = `<button class="plan-change" ${act('editExamDate')} aria-label="Prüfungstermin ändern">Ändern</button>`
+  if (p.phase === 'past') {
+    return `<div class="plan"><div class="plan-date"><p>Deine Prüfung war am <b>${day}</b>.</p></div>
+        <div class="row plan-past"><button ${act('editExamDate')}>Neuer Termin</button><button ${act('clearExamDate')}>Entfernen</button></div></div>`
+  }
+  if (p.phase === 'today') {
+    return `<div class="plan"><div class="plan-date"><p><b>Heute ist die Prüfung – viel Erfolg!</b></p>${change}</div></div>`
+  }
+  return `<div class="plan"><div class="plan-date"><p><span class="muted">Prüfung am</span> <b>${day}</b> <span class="muted nowrap">· ${daysWord(p.daysLeft)}</span></p>${change}</div>
+      ${goalBlock(p, state.state !== null)}</div>`
 }
 
 const examRow = (e: AppState['exams'][number], when: string) => {
@@ -227,7 +303,7 @@ const examRow = (e: AppState['exams'][number], when: string) => {
  * `persisted`: whether the browser promised to keep this site's storage (navigator.storage.persisted()),
  * null while unknown.
  */
-export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted: boolean | null) => {
+export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted: boolean | null, plan: PlanView) => {
   const pool = poolFor(catalog.questions, state.state)
   const counts: Record<Status, number> = { mastered: 0, learning: 0, weak: 0, new: 0 }
   for (const q of pool) counts[statusOf(state.progress[q.id])]++
@@ -250,7 +326,7 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted:
         `<button role="radio" aria-checked="${prefs.theme === value}" aria-label="${name}" title="${name}" class="${prefs.theme === value ? 'on' : ''}" ${act('setTheme', value)}>${icon(value)}</button>`).join('')}</div></div>
       <h1>Leben in Deutschland</h1>
       <p class="muted">${pool.length} Fragen für ${state.state ? STATES[state.state] : 'dein Bundesland'}</p></header>
-    ${readinessCard(state, catalog)}
+    ${readinessCard(state, catalog, planBlock(state, catalog, plan))}
     <section class="card overview">
       <div class="rings">${ring(read, pool.length, 'Gelesen', 'read')}${ring(counts.mastered, pool.length, 'Sicher', 'mastered')}</div>
       <div class="bar" role="img" aria-label="Lernstand">${bar}</div>
@@ -270,6 +346,7 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted:
         false, state.state ? '' : 'disabled')}
       ${action('browse', icon('list'), 'Katalog', 'Alle Fragen mit Lösung durchsuchen')}
     </section>
+    ${pdfLine(state.state)}
     ${exams ? `<section class="card exams"><div class="card-head"><h2>Letzte Prüfungen</h2>
       <a class="more" href="${formatRoute({ _tag: 'verlauf' }, '')}" ${act('openVerlauf')}>Alle anzeigen</a></div>
       <ul class="history">${exams}</ul></section>` : ''}
@@ -284,8 +361,13 @@ export const home = (state: AppState, catalog: Catalog, prefs: Prefs, persisted:
 }
 
 /** One quiet line of keyboard shortcuts. CSS shows it only where there is a mouse (and so a keyboard). */
-const keys = (...parts: ReadonlyArray<string>) =>
-  `<p class="kbd-hint small center">${parts.join(' · ')}<span> · <kbd>Esc</kbd> schließen</span></p>`
+/** V reads the card aloud; said only where there is a German voice (see speakToggle). */
+const SPEAK_KEY = '<kbd>V</kbd> vorlesen'
+const keys = (...parts: ReadonlyArray<string>) => {
+  const listed = parts.filter(p => p !== SPEAK_KEY).join(' · ')
+  const speak = parts.includes(SPEAK_KEY) ? `<span class="speak-key"> · ${SPEAK_KEY}</span>` : ''
+  return `<p class="kbd-hint small center">${listed}${speak}<span> · <kbd>Esc</kbd> schließen</span></p>`
+}
 
 /** Sticky top bar with a hairline that fills as you go. `done` is a share from 0 to 1. */
 const topbar = (title: string, right: string, done: number) =>
@@ -307,9 +389,9 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     const total = pool.length
     const at = q.state === null ? q.n : pool.filter(p => p.state === null).length + q.n
     return `${topbar('Lernen', `${at} / ${total}`, at / total)}
-      ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs, marked: q.id in state.marked })}
+      ${card(q, label(q), { kind: 'reveal', chosen: null }, { en, prefs, marked: q.id in state.marked, speak: true })}
       <p class="muted small center tip">Lies Frage und Lösung einmal laut. Der Fortschritt wird gespeichert.</p>
-      ${keys('<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken')}
+      ${keys('<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken', SPEAK_KEY)}
       <div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Fertig' : 'Weiter'}</button></div>`
   }
 
@@ -318,8 +400,8 @@ export const session = (state: AppState, s: Session, catalog: Catalog, prefs: Pr
     const before = chosen === null && state.progress[q.id] ? ` · ${STATUS_LABEL[statusOf(state.progress[q.id])]}` : ''
     const answered = chosen === null ? s.index : s.index + 1
     return `${topbar('Üben', `<span class="tally" aria-label="${correct} richtig">${icon('check')}${correct}</span>${s.index + 1} / ${s.ids.length}`, answered / s.ids.length)}
-      ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs, marked: q.id in state.marked })}
-      ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken')}
+      ${card(q, `${label(q)}${before}`, chosen === null ? { kind: 'pick', chosen } : { kind: 'reveal', chosen }, { en, prefs, marked: q.id in state.marked, speak: true })}
+      ${keys('<kbd>A</kbd>–<kbd>D</kbd> antworten', '<kbd>→</kbd> weiter', '<kbd>←</kbd> zurück', '<kbd>M</kbd> merken', SPEAK_KEY)}
       ${chosen === null ? '' : `<div class="dock"><button class="primary wide" ${act('next')}>${last ? 'Ergebnis' : 'Weiter'}</button></div>`}`
   }
 
@@ -413,7 +495,8 @@ export const browse = (state: AppState, catalog: Catalog, b: BrowseState, prefs:
       <span class="title">Katalog</span><span class="right">${catalog.en.size ? enToggle(prefs.en) : ''}</span></div>
     <input id="search" type="search" enterkeyhint="go" placeholder="Suchen oder Nummer …" value="${esc(b.query)}" data-input="search" autocomplete="off" aria-label="Fragen suchen, oder eine Nummer wie 21 oder BY 3">
     <div class="chips">${filters}</div>
-    <div id="list">${browseList(state, catalog, b, prefs)}</div>`
+    <div id="list">${browseList(state, catalog, b, prefs)}</div>
+    ${pdfLine(state.state)}`
 }
 
 export const confirmSubmit = (s: Session) => {
@@ -446,6 +529,18 @@ export const crumbs = (items: ReadonlyArray<{ readonly name: string; readonly pa
 export const questionItem = (q: Question, explanation?: string) =>
   `<li><a href="${questionHref(q)}"><span class="n">${label(q)}</span> ${esc(q.q)}</a>${explanation === undefined ? ''
     : `<p class="ans"><span class="muted">Antwort:</span> ${esc(answerText(q.a[q.s] ?? '', explanation))}</p>`}</li>`
+
+/**
+ * A link to a Bundesland's printable PDF (scripts/pdf.mjs). In a new tab/window: on the iPhone's home-screen app the
+ * PDF would otherwise fill the app's own window, with no way back.
+ */
+export const pdfLink = (code: StateCode, text: string) =>
+  `<a href="${pdfPath(code)}" type="application/pdf" target="_blank" rel="noopener">${esc(text)}</a>`
+
+/** Home and the catalog: the PDF of your Bundesland, or the list of all 16 while none is chosen. */
+const pdfLine = (code: StateCode | null) =>
+  `<p class="pdf-link">${icon('document')}${code ? pdfLink(code, `Alle 310 Fragen als PDF (${STATES[code]})`)
+    : `<a href="${formatRoute({ _tag: 'pdfs' }, '')}">Alle Fragen als PDF</a>`}</p>`
 
 /** Opening the app: home, or home with this Bundesland chosen (`?land=by`, applied once by the router). */
 export const ctaHref = (state: Question['state']) => (state ? `./?land=${state.toLowerCase()}` : './')
@@ -487,9 +582,9 @@ export const questionPage = (state: AppState, q: Question, catalog: Catalog, pre
   explain: ReadonlyMap<string, Explanation> | null) =>
   `${plainBar('Frage', overCatalog ? 'back' : 'close')}
     ${crumbs(crumbsOf(q))}
-    ${card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, { heading: 'h1', en: catalog.en.get(q.id), prefs, marked: q.id in state.marked, explanation: explain?.get(q.id)?.de })}
+    ${card(q, `${label(q)} · ${STATUS_LABEL[statusOf(state.progress[q.id])]}`, { kind: 'reveal', chosen: null }, { heading: 'h1', en: catalog.en.get(q.id), prefs, marked: q.id in state.marked, speak: true, explanation: explain?.get(q.id)?.de })}
     ${questionMore(q, catalog, explain)}
-    ${keys('<kbd>M</kbd> merken')}`
+    ${keys('<kbd>M</kbd> merken', SPEAK_KEY)}`
 
 const decimal = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 1 })
 

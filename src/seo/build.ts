@@ -6,7 +6,7 @@ import { completedAnswer, splitCredit } from '../domain/text'
 import type { Catalog, Explanations, StateCode, Translations } from '../domain/model'
 import { STATES } from '../domain/model'
 import { type Topic, TOPICS, formatRoute } from '../domain/route'
-import { homeLinks, katalogCrumbs, katalogPage, stateCrumbs, statePage, topicCrumbs, topicPage } from '../ui/pages'
+import { type PdfInfo, homeLinks, katalogCrumbs, katalogPage, pdfHubCrumbs, pdfHubPage, pdfHubPath, stateCrumbs, statePage, topicCrumbs, topicPage } from '../ui/pages'
 import { type Catalog as ViewCatalog, type Prefs, questionPage } from '../ui/view'
 import {
   EN_CATALOG, enAnswerText, enCatalogBody, enCatalogCrumbs, enCrumbs, enDescription, enDocument, enHomeLinks, enLabel,
@@ -16,6 +16,7 @@ import {
   type Alternates, CONTENT_DATE, type PageRef, alternatesOf, breadcrumbLd, clip, fileOf, headHtml, noindexHead,
   questionDescription, questionTitle, sitemapXml, withApp, withHead,
 } from './site'
+import { catalogDate } from './print'
 
 /**
  * Every file the build writes next to the app (run by scripts/prerender.mjs after `vite build`, which supplies
@@ -25,6 +26,7 @@ import {
  *   katalog.html                  every question with its answer, linked
  *   bundesland/<land>.html (16)   a Bundesland's 10 questions in full, and a way into the app with it chosen
  *   thema/<thema>.html (7)        the general questions on one topic
+ *   fragen-pdf.html               the 16 printable PDFs (dist/pdf/, written before by scripts/pdf.mjs from src/seo/print.ts)
  *   lernen.html, ueben.html, pruefung.html, verlauf.html   the app shell, noindex (GitHub Pages serves /lernen from it)
  *   404.html                      the app shell, noindex; GitHub Pages serves it, with status 404, for any other path
  *   sitemap.xml                   every indexable page, with hreflang pairs
@@ -42,6 +44,8 @@ export interface SiteInput {
   readonly catalog: Catalog
   readonly en: Translations
   readonly explain: Explanations
+  /** The PDFs scripts/pdf.mjs wrote, for their size on /fragen-pdf; left out in unit tests. */
+  readonly pdfs?: ReadonlyMap<StateCode, PdfInfo>
 }
 
 /**
@@ -154,7 +158,15 @@ export const germanPages = (input: SiteInput): ReadonlyArray<SitePage> => {
     })), topicPage(catalog, explain, topic), 'static'))
   })
 
-  return [...questions, katalog, ...states, ...topics]
+  const pdfs = page(pdfHubPath, alternates => withApp(withHead(input.template, headHtml({
+    title: `Einbürgerungstest Fragen als PDF: alle 310 Fragen je Bundesland | ${BRAND}`,
+    description: clip('Den Fragenkatalog zum Einbürgerungstest als PDF zum Ausdrucken: für jedes Bundesland alle 310 Fragen mit markierter richtiger Antwort und kurzer Erklärung.', 155),
+    path: pdfHubPath,
+    alternates,
+    jsonLd: [breadcrumbLd(pdfHubCrumbs)],
+  })), pdfHubPage(catalogDate(input.catalog.version), input.pdfs ?? null), 'static'))
+
+  return [...questions, katalog, ...states, ...topics, pdfs]
 }
 
 /**

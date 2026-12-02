@@ -809,7 +809,7 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 932, height: 430, isMob
   // iPhone width: nothing scrolls sideways (long German compounds, pictures, answers).
   const narrow = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
   const n = await narrow.newPage()
-  for (const at of ['bundesland/thueringen', 'frage/th-9', 'frage/128', 'en/question/150', 'en/question/55', 'en/state/schleswig-holstein']) {
+  for (const at of ['bundesland/thueringen', 'fragen-pdf', 'frage/th-9', 'frage/128', 'en/question/150', 'en/question/55', 'en/state/schleswig-holstein']) {
     await n.goto(`${URL}${at}`)
     await n.waitForTimeout(300)
     const width = await n.evaluate(() => document.documentElement.scrollWidth)
@@ -819,6 +819,326 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 932, height: 430, isMob
   const behind = await n.evaluate(() => getComputedStyle(document.querySelector('ol.answers.pictures img')).backgroundColor)
   check(behind !== 'rgba(0, 0, 0, 0)', `dark mode: English picture answers sit on a light ground (${behind})`)
   await narrow.close()
+}
+
+// Printable PDFs: home and the catalog link your Bundesland's, /fragen-pdf lists all 16, and the service worker
+// leaves them to the network (never cached, never answered with the app shell).
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  await ctx.addInitScript(() => {
+    window.__cls = 0
+    new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value }).observe({ type: 'layout-shift', buffered: true })
+  })
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(String(e)))
+  const pdfLink = async () => {
+    const a = p.locator('#app .pdf-link a')
+    return { text: await a.innerText(), href: await a.getAttribute('href'), target: await a.getAttribute('target'), count: await a.count() }
+  }
+  await p.goto(URL)
+  await p.waitForSelector('[data-action=startLearn]')
+  const home = await pdfLink()
+  check(home.count === 1 && home.text === 'Alle 310 Fragen als PDF (Bayern)' && home.href === 'pdf/einbuergerungstest-bayern.pdf' && home.target === '_blank',
+    'home links the Bayern PDF, in a new window')
+  await p.evaluate(() => navigator.serviceWorker.ready)
+  await p.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  const got = await p.evaluate(async href => {
+    const r = await fetch(href)
+    const bytes = new Uint8Array(await r.arrayBuffer())
+    return { status: r.status, type: r.headers.get('content-type'), head: String.fromCharCode(...bytes.slice(0, 5)), size: bytes.length }
+  }, home.href)
+  check(got.status === 200 && got.type === 'application/pdf' && got.head === '%PDF-' && got.size > 100_000 && got.size < 8_000_000,
+    `the Bayern PDF is served as a PDF (${(got.size / 1024 / 1024).toFixed(1)} MB)`)
+  const cached = await p.evaluate(async () => {
+    const urls = []
+    for (const key of await caches.keys()) for (const r of await (await caches.open(key)).keys()) urls.push(r.url)
+    return urls
+  })
+  check(cached.length > 0 && !cached.some(u => u.endsWith('.pdf')), 'the service worker neither precaches nor keeps a PDF')
+  await p.selectOption('select[data-change=setState]', 'HE')
+  check((await pdfLink()).href === 'pdf/einbuergerungstest-hessen.pdf', 'choosing Hessen links the Hessen PDF')
+  await p.click('[data-action=browse]')
+  await p.waitForSelector('#search')
+  const fromCatalog = await pdfLink()
+  check(fromCatalog.text === 'Alle 310 Fragen als PDF (Hessen)' && fromCatalog.href === 'pdf/einbuergerungstest-hessen.pdf', 'the catalog links the Hessen PDF too')
+
+  const hub = await p.goto(`${URL}fragen-pdf`)
+  await p.waitForFunction(() => !document.querySelector('#app[data-prerendered]') && document.querySelector('#app')?.dataset.screen !== undefined)
+  await p.waitForTimeout(400)
+  const listed = await p.$$eval('#app[data-screen=static] .pdf-list a', as => as.map(a => a.getAttribute('href')))
+  check(hub.status() === 200 && listed.length === 16 && listed.every(h => /^pdf\/einbuergerungstest-[a-z-]+\.pdf$/.test(h))
+    && (await p.locator('h1').innerText()) === 'Einbürgerungstest: alle Fragen als PDF', '/fragen-pdf stays as served and lists the 16 PDFs')
+  check(await p.evaluate(() => window.__cls) < 0.02 && await p.evaluate(() => document.documentElement.scrollWidth) <= 390,
+    '/fragen-pdf: no layout shift when the app runs, nothing wider than the phone')
+  check(/\d+\u00a0Seiten · \d+,\d\u00a0MB/.test(await p.locator('.pdf-list li').first().innerText()), '/fragen-pdf names each PDF\'s pages and size')
+
+  await ctx.setOffline(true)
+  const off = await ctx.newPage()
+  await off.goto(`${URL}pdf/einbuergerungstest-bayern.pdf`).catch(() => {})
+  await off.waitForTimeout(300)
+  check(await off.locator('[data-action=startLearn]').count() === 0, 'offline, a PDF link is not answered with the app shell')
+  await ctx.close()
+}
+
+// Prüfungstermin and Tagesziel on home, at iPhone width, in light and dark.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(String(e)))
+  const stored = () => p.evaluate(() => new Promise(done => {
+    const open = indexedDB.open('lid')
+    open.onsuccess = () => { const get = open.result.transaction('kv').objectStore('kv').get('lid.v2'); get.onsuccess = () => done(JSON.parse(get.result ?? 'null')) }
+  }))
+  // A local calendar day in the browser, `offset` days from today.
+  const localDay = offset => p.evaluate(o => {
+    const d = new Date(); d.setDate(d.getDate() + o)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }, offset)
+  const overflow = () => p.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  await p.goto(URL)
+  await p.waitForSelector('.readiness')
+  check((await p.locator('.readiness .plan-set').innerText()).includes('Prüfungstermin eintragen'), 'home offers „Prüfungstermin eintragen“ while no date is set')
+  await p.click('[data-action=editExamDate]')
+  await p.waitForSelector('#exam-date')
+  check(await p.getAttribute('#exam-date', 'min') === await localDay(0) && await p.locator('label:has(#exam-date)').innerText() !== '',
+    'the native date field has a label and starts at today')
+  check(!(await overflow()), 'the open date form fits a 390px phone')
+  // A day in the past is refused by the field and nothing is saved.
+  await p.fill('#exam-date', await localDay(-1))
+  await p.click('.plan-edit button[type=submit]')
+  check(await p.locator('#exam-date').count() === 1 && (await stored())?.examDate == null, 'a past exam date is not accepted')
+  const exam = await localDay(44)
+  await p.fill('#exam-date', exam)
+  await p.click('.plan-edit button[type=submit]')
+  await p.waitForSelector('.plan-date')
+  const plan = await p.locator('.readiness .plan').innerText()
+  check(/Prüfung am \w\w, \d+\. \S+/.test(plan) && plan.includes('noch 44 Tage') && (await stored()).examDate === exam,
+    `the exam date is saved and counted down (${plan.split('\n')[0]})`)
+  const goal = Number(await p.getAttribute('.goalbar', 'aria-valuemax'))
+  check(/Tagesziel: \d+ Fragen/.test(plan) && plan.includes('heute 0 geschafft') && goal >= 10 && goal <= 60,
+    `a daily goal between 10 and 60 with a progress bar (${goal})`)
+  check(!(await overflow()), 'countdown and goal fit a 390px phone')
+  await p.click('[data-action=startGoal]')
+  await p.waitForSelector('.question')
+  check((await stored()).session.ids.length === goal && (await stored()).session.mode === 'practice', 'the goal button starts practice with today\'s remaining goal')
+  await p.waitForTimeout(450) // a new card ignores answer taps for 400 ms (double-tap guard)
+  await p.click('.answer >> nth=0')
+  await p.waitForSelector('.answer.right')
+  await p.click('[data-action=leave]')
+  await p.waitForSelector('.goalbar')
+  check((await p.locator('.goal').innerText()).includes('heute 1 geschafft') && await p.getAttribute('.goalbar', 'aria-valuenow') === '1',
+    'an answer counts towards today\'s goal')
+  await p.reload()
+  await p.waitForSelector('.plan-date')
+  check((await p.locator('.plan-date').innerText()).includes('noch 44 Tage'), 'the exam date survives a reload')
+  await p.emulateMedia({ colorScheme: 'dark' })
+  await p.click('[data-action=editExamDate]')
+  const scheme = await p.evaluate(() => getComputedStyle(document.querySelector('#exam-date')).colorScheme)
+  check(scheme.includes('dark') && !(await overflow()), `dark mode: the date field follows the dark scheme (${scheme})`)
+  await p.fill('#exam-date', await localDay(0))
+  await p.click('.plan-edit button[type=submit]')
+  await p.waitForSelector('.plan-date')
+  check((await p.locator('.plan-date').innerText()).includes('Heute ist die Prüfung – viel Erfolg!'), 'on exam day home wishes luck')
+  await p.click('[data-action=editExamDate]')
+  await p.click('[data-action=clearExamDate]')
+  await p.waitForSelector('.plan-set')
+  check((await stored()).examDate === null, '„Termin entfernen“ clears the date')
+  await ctx.close()
+}
+
+// Vorlesen: the speaker button on Lernen, Üben and question cards. Headless Chrome has no dependable voices, so a
+// stand-in speechSynthesis records what the app reads (each piece "lasts" __pieceMs) and how it is cut off.
+{
+  const fakeSpeech = ({ voices }) => {
+    const queue = []
+    window.__spoken = []
+    window.__cancels = 0
+    window.__pieceMs = 250
+    const play = () => {
+      const u = queue[0]
+      setTimeout(() => {
+        if (queue[0] !== u) return
+        queue.shift()
+        u.onend?.({ type: 'end' })
+        if (queue.length) play()
+      }, window.__pieceMs)
+    }
+    const synth = {
+      get speaking() { return queue.length > 0 },
+      get pending() { return queue.length > 1 },
+      paused: false,
+      getVoices: () => voices,
+      speak(u) {
+        queue.push(u)
+        window.__spoken.push(u.text)
+        window.__utterance = { lang: u.lang, rate: u.rate, voice: u.voice?.name }
+        if (queue.length === 1) play()
+      },
+      cancel() {
+        window.__cancels++
+        for (const u of queue.splice(0)) u.onerror?.({ type: 'error', error: 'interrupted' })
+      },
+      resume() {}, pause() {},
+      addEventListener() {},
+    }
+    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true })
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+  }
+  const GERMAN = [
+    { name: 'Samantha', lang: 'en-US', localService: true, default: true },
+    { name: 'Google Deutsch', lang: 'de-DE', localService: false, default: false },
+    { name: 'Anna', lang: 'de-DE', localService: true, default: false },
+  ]
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  await ctx.addInitScript(fakeSpeech, { voices: GERMAN })
+  await ctx.addInitScript(() => {
+    window.__cls = 0
+    new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value }).observe({ type: 'layout-shift', buffered: true })
+  })
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(String(e)))
+  p.on('console', m => m.type() === 'error' && !/status of 404/.test(m.text()) && errors.push(m.text()))
+  const spoken = () => p.evaluate(() => window.__spoken)
+  const btn = '#app .question .speak-toggle'
+  const pressed = () => p.getAttribute(btn, 'aria-pressed')
+  const quiet = () => p.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-pressed') === 'false', btn)
+  const overflow = () => p.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+
+  await p.goto(URL)
+  await p.waitForSelector('[data-action=startLearn]')
+  await p.click('[data-action=startLearn]')
+  await p.waitForSelector(btn)
+  check(await p.locator(btn).isVisible() && await p.evaluate(() => document.documentElement.classList.contains('can-speak')),
+    'Lernen: the speaker button shows where there is a German voice')
+  check(await p.getAttribute(btn, 'aria-label') === 'Vorlesen' && await pressed() === 'false' && !(await overflow()),
+    'the button says „Vorlesen“, is not pressed, and the card fits a 390px phone')
+  await p.waitForTimeout(500) // the explanation loads with the first card
+  await p.click(btn)
+  check(await pressed() === 'true' && await p.getAttribute(btn, 'aria-label') === 'Vorlesen' && await p.getAttribute(btn, 'title') === 'Stopp'
+    && await p.locator(`${btn}.on`).count() === 1,
+    'while it reads, the button is pressed (its name stays „Vorlesen“, the tooltip says „Stopp“)')
+  {
+    const read = await spoken()
+    const u = await p.evaluate(() => window.__utterance)
+    check(read[0]?.startsWith('In Deutschland dürfen Menschen offen etwas gegen die Regierung sagen') && read[1] === 'A: hier Religionsfreiheit gilt.'
+      && read[4] === 'D: hier Meinungsfreiheit gilt.' && read[5] === 'Richtig ist D: hier Meinungsfreiheit gilt.' && read.length > 6,
+      `Lernen reads the question, A–D, the right answer and the explanation, piece by piece (${read.length} pieces)`)
+    check(u.lang === 'de-DE' && u.rate === 0.9 && u.voice === 'Anna', `German, rate 0.9, the local de-DE voice (${JSON.stringify(u)})`)
+  }
+  await p.click(btn)
+  check(await pressed() === 'false' && await p.getAttribute(btn, 'aria-label') === 'Vorlesen' && await p.evaluate(() => window.__cancels) > 0,
+    'a tap while it reads stops it')
+  await p.click(btn)
+  check(await pressed() === 'true', 'a further tap reads again')
+  await p.click('.dock .primary')
+  await p.waitForFunction(() => document.querySelector('#app .question .muted')?.textContent.includes('Nr. 2'))
+  check(await pressed() === 'false' && !(await p.evaluate(() => speechSynthesis.speaking)), 'the next card stops the reading')
+  // V reads aloud (and stops) from the keyboard.
+  await p.evaluate(() => { window.__spoken = [] })
+  await p.keyboard.press('v')
+  check(await pressed() === 'true' && (await spoken())[0]?.includes('Lebensjahr'), 'V reads the card aloud')
+  await p.keyboard.press('v')
+  check(await pressed() === 'false', 'V again stops it')
+  // Going to the background stops it too.
+  await p.click(btn)
+  await p.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    delete document.visibilityState
+  })
+  check(await pressed() === 'false' && !(await p.evaluate(() => speechSynthesis.speaking)), 'the app going to the background stops the reading')
+  await p.click(btn)
+  await p.click('.topbar [data-action=leave]')
+  await p.waitForSelector('[data-action=startPractice]')
+  check(!(await p.evaluate(() => speechSynthesis.speaking)), 'leaving the session stops the reading')
+
+  // Üben: before answering only question and answers; after it, the next tap adds the solution and the explanation.
+  await p.evaluate(() => { window.__spoken = []; window.__pieceMs = 20 })
+  await p.click('[data-action=startPractice]')
+  await p.waitForSelector(btn)
+  await p.waitForTimeout(450)
+  await p.click(btn)
+  await quiet()
+  {
+    const read = await spoken()
+    check(read.length >= 5 && read.at(-1).startsWith('D: ') && !read.some(t => t.startsWith('Richtig')),
+      `Üben before answering: question and A–D, no solution (${read.length} pieces)`)
+  }
+  await p.click('.answer >> nth=1')
+  await p.waitForSelector('.answer.right')
+  await p.evaluate(() => { window.__spoken = [] })
+  await p.click(btn)
+  await quiet()
+  {
+    const read = await spoken()
+    check(read[0]?.startsWith('Richtig ist ') && read.length > 1, `after answering, the second tap reads the solution and the explanation (${read[0]})`)
+  }
+  await p.evaluate(() => { window.__spoken = [] })
+  await p.click(btn)
+  await quiet()
+  {
+    const read = await spoken()
+    check(read.length > 6 && read[1]?.startsWith('A: ') && read.some(t => t.startsWith('Richtig ist ')),
+      `a later tap on the answered card reads the whole card again (${read.length} pieces)`)
+  }
+  check(await p.locator('.dock .primary').isVisible() && !(await overflow()), 'Üben after the answer still fits a 390px phone')
+  await p.click('.topbar [data-action=leave]')
+
+  // The exam has no audio, like the real test.
+  await p.waitForSelector('[data-action=startExam]')
+  await p.click('[data-action=startExam]')
+  await p.waitForSelector('.grid')
+  check(await p.locator('.speak-toggle').count() === 0, 'no speaker button in the exam')
+  await p.evaluate(() => { window.__spoken = [] })
+  await p.keyboard.press('v')
+  check((await spoken()).length === 0, 'V does nothing in the exam')
+
+  // A prerendered question page: the button's room is in the served HTML, so showing it moves nothing.
+  const q21 = await ctx.newPage()
+  q21.on('pageerror', e => errors.push(String(e)))
+  await q21.goto(`${URL}frage/21`)
+  await q21.waitForFunction(() => !document.querySelector('#app[data-prerendered]') && document.querySelector('#app')?.dataset.screen === 'question')
+  await q21.waitForTimeout(400)
+  const cls = await q21.evaluate(() => window.__cls)
+  check(cls < 0.02 && await q21.locator('.question .speak-toggle').isVisible(), `/frage/21: the speaker button shows without layout shift (CLS ${cls.toFixed(4)})`)
+  await q21.click('.question .speak-toggle')
+  {
+    const read = await q21.evaluate(() => window.__spoken)
+    check(read[0] === 'Welches ist das Wappen der Bundesrepublik Deutschland?' && read[1] === 'A: Bild 1' && read[5] === 'Richtig ist A: Bild 1'
+      && read[6]?.startsWith('Bild 1 zeigt das Bundeswappen'), 'a question page reads picture answers as „Bild 1“ and then the explanation')
+  }
+  await q21.click('a[rel=next]')
+  await q21.waitForURL(/frage\/22$/)
+  check(!(await q21.evaluate(() => speechSynthesis.speaking)), 'leaving the page ends the reading')
+  await ctx.close()
+
+  // No speech at all, or no German voice: the button keeps its room but never shows.
+  const boxOf = async (voices, removed) => {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+    if (removed) await c.addInitScript(() => Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true }))
+    else await c.addInitScript(fakeSpeech, { voices })
+    const pg = await c.newPage()
+    pg.on('pageerror', e => errors.push(String(e)))
+    await pg.goto(`${URL}frage/21`)
+    await pg.waitForFunction(() => document.querySelector('#app')?.dataset.screen === 'question')
+    await pg.waitForTimeout(300)
+    const result = {
+      visible: await pg.locator('.question .speak-toggle').isVisible(),
+      box: await pg.locator('.question .speak-toggle').boundingBox(),
+      h1: (await pg.locator('h1').boundingBox()).y,
+    }
+    await pg.keyboard.press('v')
+    result.spoke = await pg.evaluate(() => (window.__spoken ?? []).length)
+    await c.close()
+    return result
+  }
+  const withVoice = await boxOf(GERMAN, false)
+  const englishOnly = await boxOf([GERMAN[0]], false)
+  const none = await boxOf(null, true)
+  check(!englishOnly.visible && englishOnly.spoke === 0 && !none.visible && none.box?.width === 32,
+    'without a German voice, or without speech at all, the speaker button stays invisible')
+  check(withVoice.box && englishOnly.box && withVoice.box.x === englishOnly.box.x && withVoice.box.y === none.box.y && withVoice.h1 === none.h1,
+    'its room is kept either way: the card looks the same with and without a voice')
 }
 
 check(errors.length === 0, `no console errors ${errors.length ? JSON.stringify(errors) : ''}`)

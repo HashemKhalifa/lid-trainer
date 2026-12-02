@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from './model'
 import { STATES } from './model'
-import { type Route, TOPICS, appOwns, formatRoute, idOfSlug, landOf, parseRoute, routeOf, slugOf, slugify, stateOfSlug, stateSlug, topicOfSlug, topicSlug } from './route'
+import { type Route, TOPICS, appOwns, formatRoute, idOfSlug, landOf, parseRoute, pdfPath, routeOf, slugOf, slugify, stateOfSlug, stateSlug, topicOfSlug, topicSlug } from './route'
 
 const BASE = '/lid-trainer/'
 const parse = (path: string, search = '') => parseRoute(path, search, BASE)
@@ -146,6 +146,12 @@ describe('parseRoute', () => {
     }
   })
 
+  it('reads the static PDF hub', () => {
+    expect(parse('/lid-trainer/fragen-pdf')).toEqual({ _tag: 'pdfs' })
+    expect(parse('/lid-trainer/fragen-pdf.html')).toEqual({ _tag: 'pdfs' })
+    expect(parse('/lid-trainer/fragen-pdf/1')).toEqual(HOME)
+  })
+
   it('anything else is home', () => {
     for (const path of ['/lid-trainer/xyz', '/lid-trainer/katalog/2', '/lid-trainer/frage/21/22', '/elsewhere/katalog', '/', '/lid-trainer/%E0%A4%A', '/lid-trainer/verlauf/1']) {
       expect(parse(path), path).toEqual(HOME)
@@ -190,6 +196,7 @@ describe('formatRoute', () => {
       { _tag: 'exam', index: null }, { _tag: 'exam', index: 32 },
       { _tag: 'result', mode: 'learn' }, { _tag: 'result', mode: 'practice' }, { _tag: 'result', mode: 'exam' },
       { _tag: 'state', code: 'TH' }, { _tag: 'state', code: 'MV' }, { _tag: 'topic', topic: 'Grundrechte & Verfassung' },
+      { _tag: 'pdfs' },
     ]
     for (const r of routes) expect(roundTrip(r), JSON.stringify(r)).toEqual(r)
   })
@@ -227,6 +234,14 @@ describe('routeOf: the URL is a projection of what is on screen', () => {
   it('a prerendered page left in place keeps the route it was opened at', () => {
     const r: Route = { _tag: 'state', code: 'BY' }
     expect(routeOf({ _tag: 'static', route: r }, browse, session({}))).toEqual(r)
+  })
+})
+
+describe('pdfPath: one printable PDF per Bundesland, named by its German slug', () => {
+  it('is a relative path below the root', () => {
+    expect(pdfPath('BY')).toBe('pdf/einbuergerungstest-bayern.pdf')
+    expect(pdfPath('BW')).toBe('pdf/einbuergerungstest-baden-wuerttemberg.pdf')
+    expect(pdfPath('TH')).toBe('pdf/einbuergerungstest-thueringen.pdf')
   })
 })
 

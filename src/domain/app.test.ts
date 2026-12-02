@@ -193,3 +193,21 @@ describe('exam history', () => {
     expect(s.exams[0]?.date).toBe(541)
   })
 })
+
+describe('exam date', () => {
+  it('sets, changes and clears a real calendar day, and keeps it through a session', () => {
+    const set = run([{ type: 'setExamDate', date: '2027-01-15' }])
+    expect(set.examDate).toBe('2027-01-15')
+    const kept = run([{ type: 'start', mode: 'practice', ids: ['q1'], now: 0 }, { type: 'leave' }], set)
+    expect(kept.examDate).toBe('2027-01-15')
+    expect(run([{ type: 'setExamDate', date: '2027-02-01' }], set).examDate).toBe('2027-02-01')
+    expect(run([{ type: 'setExamDate', date: null }], set).examDate).toBeNull()
+  })
+
+  it('an invalid or empty value clears it; the same value changes nothing', () => {
+    const set = run([{ type: 'setExamDate', date: '2027-01-15' }])
+    expect(run([{ type: 'setExamDate', date: '' }], set).examDate).toBeNull()
+    expect(run([{ type: 'setExamDate', date: '2027-02-30' }], set).examDate).toBeNull()
+    expect(run([{ type: 'setExamDate', date: '2027-01-15' }], set)).toBe(set)
+  })
+})

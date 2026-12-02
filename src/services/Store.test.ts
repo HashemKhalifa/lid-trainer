@@ -94,3 +94,33 @@ describe('bookmarks in storage', () => {
       expect((yield* importBackup(file)).marked).toEqual({})
     }))
 })
+
+describe('exam date in storage', () => {
+  const withDate: AppState = { ...sample, examDate: '2027-01-15' }
+
+  it('data saved before the exam date existed loads without one, progress intact', () =>
+    Effect.gen(function* () {
+      const old = JSON.stringify({
+        state: 'BE', progress: { 'general-001': { c: 2, w: 0, st: 2, t: 1 } }, exams: [], read: {}, marked: { 'BE-03': 7 }, session: null,
+      })
+      const loaded = yield* withStore(memory(old), store => store.load)
+      expect(loaded.examDate).toBeNull()
+      expect(loaded.marked).toEqual({ 'BE-03': 7 })
+      expect(loaded.progress['general-001']?.c).toBe(2)
+    }))
+
+  it('saving and loading keeps it', () =>
+    Effect.gen(function* () {
+      const storage = memory()
+      yield* withStore(storage, store => store.save(withDate))
+      expect((yield* withStore(storage, store => store.load)).examDate).toBe('2027-01-15')
+    }))
+
+  it('a backup file carries it, and an older backup file without it imports with none', () =>
+    Effect.gen(function* () {
+      expect(exportBackup(withDate)).toContain('"examDate": "2027-01-15"')
+      expect(yield* importBackup(exportBackup(withDate))).toEqual(withDate)
+      const file = JSON.stringify({ app: 'lid-trainer', version: 1, state: { state: 'BY', progress: {}, exams: [], read: {}, marked: {}, session: null } })
+      expect((yield* importBackup(file)).examDate).toBeNull()
+    }))
+})

@@ -26,6 +26,9 @@ Open the link in **Safari**, tap **Share → Zum Home-Bildschirm**, and always s
 On home, when they apply: **Fehler wiederholen** (everything you got wrong last time), **Gemerkte üben** (your bookmarks) and **Bundesland-Fragen** (all 10 questions of your Bundesland, the ones you need most first).
 
 - **Prüfungsreife** (top of home): the score you would most likely get today („≈ 28 von 33“), the chance of reaching 17 (Einbürgerung) and 15 (bestanden), and your last exam scores as a small line between the 15 and 17 marks. Each question gets a chance from your history: 25 % (guessing) if never answered, otherwise a smoothed share of right answers that rises with the streak and is capped at 50 % if you missed it last time; the exam's random 30 + 3 are then combined exactly. See `src/domain/readiness.ts`.
+- **Prüfungstermin und Tagesziel** (foot of the Prüfungsreife card): „Prüfungstermin eintragen“ opens the phone's own date field (the wheel on the iPhone; today or later). Then home counts down („Prüfung am Fr, 15. Januar · noch 44 Tage“) and sets a daily goal („Tagesziel: 25 Fragen · heute 12 geschafft“, with a bar) and a button that practises what is left of it, in the Üben order. The goal spreads the questions of your 310 that still need work (not yet right twice in a row, or due again by the repetition schedule) over the days until the exam, keeping the day before for a mock exam: 10 to 60 a day (fewer when fewer are left); every distinct question answered today counts. When everything sits, it says „Nur wiederholen“ and offers a Probeprüfung; on the day itself it wishes luck. Days are the phone's calendar days (midnight, summer time). See `src/domain/plan.ts`.
+- **Vorlesen**: the speaker icon on a card (Lernen, Üben, a question page; not in the exam, which has no audio either) reads it aloud in German with the phone's own voice (Web Speech API, works offline on the iPhone): the question, then the answers as „A: …, B: …“ (picture answers as „Bild 1“). Where the answer shows, it goes on with the right answer and the explanation; in Üben, a tap after answering reads just those. A tap while it reads stops it („Stopp“), and so does the next card, leaving or switching apps. It prefers a German voice on the device and an enhanced/premium one where installed (iPhone: Settings → Accessibility → Spoken Content → Voices → German); without a German voice the icon does not appear. See `src/domain/speech.ts` (what is read, in sentence-sized pieces) and `src/ui/speech.ts` (the engine).
+- **Als PDF**: all 310 questions of your Bundesland as one A4 PDF to print or read without the app (about 54 pages, ~2 MB): a title block (catalog date, source BAMF, link to the site), questions 1–300 and then the state's 10, every answer with the right one marked by ✓ and bold type (fine in black and white), the pictures with their photo credits, and the short explanation in small type. Home and the catalog link your state's PDF („Alle 310 Fragen als PDF (Bayern)“, opened in a new window, so the home-screen app keeps its own); [`/fragen-pdf`](https://hashemkhalifa.github.io/lid-trainer/fragen-pdf) lists all 16. The build draws them with Chrome (see [SEO](#seo)). The service worker leaves PDFs to the network: never precached or kept, and offline a PDF link gets the browser's offline page, not the app.
 - **Merken**: the bookmark icon on a card (Lernen, Üben, Katalog, a question page; not in the exam). The catalog's **Gemerkt** filter lists them.
 - **Verlauf** (`/verlauf`, „Alle anzeigen“ under Letzte Prüfungen): the last 50 exams with date, score and verdict, and a chart with the 15 and 17 lines.
 - **Katalog**: all questions with answers, 50 per page with ‹ › arrows, a sideways swipe on the list or <kbd>←</kbd> <kbd>→</kbd>. Search, filter by Falsch / Neu / Lernend / Sicher / Gemerkt. Type a number (`21`, `Nr. 21`, `by 3`, `BY-3`) to put that question first; Enter (Go on the iPhone) opens it.
@@ -36,13 +39,13 @@ On home, when they apply: **Fehler wiederholen** (everything you got wrong last 
 ### Gestures and keys
 
 - **Touch:** swipe a card left for the next question and right for the previous one. Swipe in from the left edge (or Android's back gesture) to close a session or the catalog; swipe a zoomed picture down to put it away. Buttons keep working too.
-- **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>M</kbd> merkt the question (<kbd>B</kbd> too in Lernen and on a question page, where it is not an answer), <kbd>Esc</kbd> closes. Browser back and forward move between views.
+- **Desktop:** <kbd>A</kbd>–<kbd>D</kbd> or <kbd>1</kbd>–<kbd>4</kbd> answer, <kbd>←</kbd> <kbd>→</kbd> move between cards, <kbd>Enter</kbd> goes on, <kbd>M</kbd> merkt the question (<kbd>B</kbd> too in Lernen and on a question page, where it is not an answer), <kbd>V</kbd> reads it aloud (again: stop), <kbd>Esc</kbd> closes. Browser back and forward move between views.
 
 It works on phones in portrait and landscape, on tablets and on desktop.
 
 ## Your progress and backups
 
-Progress, bookmarks and exam history are stored on the device in IndexedDB (older `localStorage` data moves over automatically). The app asks the browser to keep this storage; when it agrees, the backup card says „Auf diesem Gerät dauerhaft gespeichert.“ **Fortschritt sichern** on home saves everything as a file (e.g. to iCloud Drive), **Wiederherstellen** loads it on another phone.
+Progress, bookmarks, exam history and the exam date are stored on the device in IndexedDB (older `localStorage` data moves over automatically). The app asks the browser to keep this storage; when it agrees, the backup card says „Auf diesem Gerät dauerhaft gespeichert.“ **Fortschritt sichern** on home saves everything as a file (e.g. to iCloud Drive), **Wiederherstellen** loads it on another phone.
 
 ## URLs
 
@@ -70,6 +73,8 @@ Static pages, prerendered for search engines (each also works without JavaScript
 | `/katalog` | all 460 questions with answers, as links | stays as served on a first visit; its button opens the app catalog |
 | `/bundesland/bayern` (16) | the state's 10 questions with explanations, test format | stays as served; „Mit Bayern üben“ opens `/?land=by` |
 | `/thema/geschichte` (7 topics) | the general questions of one topic | stays as served |
+| `/fragen-pdf` | the 16 printable PDFs with their length and size (no English twin, so no hreflang) | stays as served |
+| `/pdf/einbuergerungstest-bayern.pdf` (16, German state slugs) | the PDF itself: all 310 questions of that state | none (a file) |
 | `/en/` | English landing page | none |
 | `/en/question/21`, `/en/question/by-3` (460) | English question, answers with the German original, explanation | none (static, links into the app) |
 | `/en/state/bayern` (16), `/en/catalog` | English twins of the state pages and the catalog | none |
@@ -79,10 +84,11 @@ Static pages, prerendered for search engines (each also works without JavaScript
 ## SEO
 
 - `pnpm build` runs `scripts/prerender.mjs` after `vite build`. It loads `src/seo/build.ts` through Vite, so the German pages are drawn by the app's own views (`src/ui/view.ts`, `src/ui/pages.ts`) into `dist/index.html` as the template (hashed bundle URLs stay right). The English pages come from `src/seo/english.ts` with the stylesheet of `en/index.html`.
+- Just before it, `scripts/pdf.mjs` writes the 16 PDFs into `dist/pdf/`: `src/seo/print.ts` is the print page per Bundesland, Google Chrome (playwright-core, one browser, four pages in parallel, a few seconds) prints it to A4 with page numbers, the pictures resampled to about 200 dpi JPEG on the way. All text is set in the site's serif (Iowan Old Style, else Palatino/Georgia); the system sans is a variable font on the Mac that Chrome could only embed as Type 3 glyphs. Without Chrome, or if any picture or PDF fails, the build fails. `prerender.mjs` then reads their length and size for `/fragen-pdf`.
 - Every page has its own title, description, self-referencing canonical, Open Graph tags and BreadcrumbList JSON-LD. German and English twins name each other with `hreflang` (`x-default` is German). English question pages also carry Education Q&A (`Quiz` with `Flashcard` questions), which Google supports for English only; the answer is visible on the page.
 - `dist/sitemap.xml` is generated from the same page list: every indexable URL with its hreflang pair and `lastmod` = `CONTENT_DATE` in `src/seo/site.ts` (bump it when the content changes, not per build).
-- Home links the catalog, the 16 Bundesländer and the topics; `/en/` links the English catalog and states. Every question is at most two clicks from home (German) or from `/en/` (English).
-- `pnpm seo-check` checks `dist/` like a crawler: sitemap URLs served, one canonical and one h1, unique titles and descriptions, reciprocal hreflang, JSON-LD parses, Flashcard data matches the visible answer, no broken internal links, noindex on app routes, images with width and height, no app bundle on English pages, click depth.
+- Home links the catalog, the 16 Bundesländer, the topics and `/fragen-pdf` (the catalog and every Bundesland page link it too, a Bundesland page also its own PDF); `/en/` links the English catalog and states. Every question is at most two clicks from home (German) or from `/en/` (English).
+- `pnpm seo-check` checks `dist/` like a crawler: sitemap URLs served, one canonical and one h1, unique titles and descriptions, reciprocal hreflang, JSON-LD parses, Flashcard data matches the visible answer, no broken internal links, noindex on app routes, images with width and height, no app bundle on English pages, click depth, every linked PDF a whole PDF (header, end mark, pages) and `/fragen-pdf` linking each of the 16 in `dist/pdf/`.
 
 ### Search Console
 
@@ -103,13 +109,16 @@ Static pages, prerendered for search engines (each also works without JavaScript
 ```
 index.html, en/index.html   the app's page and the English landing page (its <style> is shared by all English pages)
 src/main.ts                 controller: state, rendering, history layers, gestures and keys, taking over prerendered pages
-src/domain/                 pure, tested logic: model (schemas), app (reducer), rules, readiness, route (URLs),
-                            links (prev/next/related), search, catalog, nav
-src/ui/                     view.ts (HTML templates), pages.ts (catalog/Bundesland/topic pages), gestures.ts, html.ts
+src/domain/                 pure, tested logic: model (schemas), app (reducer), rules, readiness, plan (exam date, daily goal),
+                            route (URLs), links (prev/next/related), search, catalog, nav, speech (what Vorlesen reads, voice choice)
+src/ui/                     view.ts (HTML templates), pages.ts (catalog/Bundesland/topic pages), gestures.ts, html.ts,
+                            speech.ts (Web Speech wrapper for Vorlesen)
 src/services/Store.ts       IndexedDB storage, backups
-src/seo/                    site.ts (head, JSON-LD, hreflang, sitemap), build.ts (every prerendered file), english.ts
+src/seo/                    site.ts (head, JSON-LD, hreflang, sitemap), build.ts (every prerendered file), english.ts,
+                            print.ts (the print page each PDF is made from)
 public/                     data, icons, manifest, sw.js (service worker), og-image.png
 scripts/
+  pdf.mjs                   writes the 16 PDFs into dist/pdf/ with Chrome (pdf-info.mjs: page count, size, validity)
   prerender.mjs             writes the static pages, 404/app shells and sitemap.xml into dist/
   image-sizes.mjs           writes src/ui/image-sizes.json
   seo-check.mjs             checks dist/ for search engines
@@ -126,7 +135,7 @@ scripts/
 pnpm install
 pnpm dev                 # http://localhost:5173/lid-trainer/, also on your LAN for the phone (app only, no prerendered pages)
 pnpm test                # unit tests (domain, storage, SEO helpers, the whole prerendered site)
-pnpm build               # image sizes, type check, vite build, prerender into dist/
+pnpm build               # image sizes, type check, vite build, PDFs, prerender into dist/ (needs Google Chrome)
 pnpm serve               # dist/ like GitHub Pages at http://localhost:4174/lid-trainer/
 pnpm seo-check           # after a build
 pnpm smoke               # after a build: end-to-end in Chrome (starts its own server; URL=… to test another)
@@ -134,7 +143,7 @@ node scripts/screens.mjs /tmp/shots --readme   # after a build; --readme refresh
 pnpm run deploy          # see below
 ```
 
-The app is served under `/lid-trainer/` (Vite `base`) in development as on GitHub Pages. The smoke and screenshot scripts need Google Chrome installed (Playwright `channel: 'chrome'`).
+The app is served under `/lid-trainer/` (Vite `base`) in development as on GitHub Pages. The build (for the PDFs), the smoke and screenshot scripts need Google Chrome installed (Playwright `channel: 'chrome'`).
 
 ## Deploy
 

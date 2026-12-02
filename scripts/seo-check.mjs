@@ -3,12 +3,14 @@
 // Every sitemap URL is a file with exactly one canonical (itself), one h1 (without a photo credit), no noindex and
 // its own title and description; German question and Bundesland pages say the right answer in text; hreflang
 // pairs name each other and match the sitemap; JSON-LD parses; app routes are noindex; every internal link resolves to a file; prev/next never point at the page itself; images have width and height;
-// and every question is at most two clicks from home. The English pages (en/) are static pages in English, each
+// and every question is at most two clicks from home. Every linked PDF is a whole PDF, and /fragen-pdf links all of
+// dist/pdf/ (one per Bundesland). The English pages (en/) are static pages in English, each
 // paired with its German twin, without the app bundle; English questions carry Flashcard data whose question and
 // answer are visible, and are at most two clicks from the English home.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { resolvePath } from './pages-resolve.mjs'
+import { pdfInfo } from './pdf-info.mjs'
 
 const SITE = 'https://hashemkhalifa.github.io/lid-trainer/'
 const ROOT = new URL(SITE).pathname
@@ -99,7 +101,7 @@ for (const path of indexable) {
   for (const ld of lds) {
     try { JSON.parse(ld) } catch (e) { fail(path, `JSON-LD does not parse: ${e.message}`) }
   }
-  if (/^(frage|bundesland|thema|en\/question|en\/state)\/|^(katalog|en\/catalog)$/.test(path) && !lds.some(ld => ld.includes('"BreadcrumbList"'))) fail(path, 'no BreadcrumbList')
+  if (/^(frage|bundesland|thema|en\/question|en\/state)\/|^(katalog|fragen-pdf|en\/catalog)$/.test(path) && !lds.some(ld => ld.includes('"BreadcrumbList"'))) fail(path, 'no BreadcrumbList')
   // Education Q&A (Flashcard) is for English pages only, and only where the question and answer are on the page.
   const quizzes = lds.flatMap(ld => { try { return [JSON.parse(ld)] } catch { return [] } }).filter(ld => ld['@type'] === 'Quiz')
   if (path.startsWith('en/question/')) {
@@ -139,6 +141,7 @@ if (pages.has('frage')) fail('frage', 'frage.html and the directory frage/ both 
 
 // ---- links ----
 const links = new Map()
+const pdfLinks = new Map()
 for (const [path, html] of pages) {
   const base = attr(tags(head(html), 'base')[0] ?? '', 'href')
   const pageUrl = new URL(ROOT + path, SITE)
@@ -155,9 +158,26 @@ for (const [path, html] of pages) {
     if (hit.status !== 200) fail(path, `broken link ${href} (→ /${target}, status ${hit.status})`)
     const rel = attr(a, 'rel')
     if ((rel === 'prev' || rel === 'next') && target === path) fail(path, `${rel} links to the page itself`)
+    if (target.endsWith('.pdf') && hit.status === 200) pdfLinks.set(target, [...(pdfLinks.get(target) ?? []), path])
     out.add(target)
   }
   links.set(path, out)
+}
+
+// ---- PDFs: every linked one is a whole PDF; /fragen-pdf links each of dist/pdf/ ----
+for (const [target, from] of pdfLinks) {
+  const { valid, pages: n, bytes } = pdfInfo(resolvePath(dist, target).file)
+  if (!valid) fail(from[0], `linked PDF ${target} is not a whole PDF`)
+  else if (n < 20 || bytes > 8 * 1024 * 1024) fail(target, `unexpected PDF: ${n} pages, ${bytes} bytes`)
+}
+{
+  const hub = 'fragen-pdf'
+  const written = (() => { try { return readdirSync(join(dist, 'pdf')).filter(f => f.endsWith('.pdf')) } catch { return [] } })()
+  if (written.length !== 16) fail('pdf/', `${written.length} PDFs, expected one per Bundesland (16)`)
+  if (!indexable.has(hub)) fail(hub, 'the PDF list is not in the sitemap')
+  for (const f of written) {
+    if (!links.get(hub)?.has(`pdf/${f}`)) fail(hub, `does not link pdf/${f}`)
+  }
 }
 
 // ---- every question within two clicks of home ----
@@ -197,4 +217,4 @@ if (failures.length) {
   console.error(`seo-check: ${failures.length} problems`)
   process.exit(1)
 }
-console.log(`seo-check: ok · ${indexable.size} indexable URLs (${questionPages} German questions, ${englishPages} English pages), ${pages.size} HTML files, ${[...links.values()].reduce((n, s) => n + s.size, 0)} internal links`)
+console.log(`seo-check: ok · ${indexable.size} indexable URLs (${questionPages} German questions, ${englishPages} English pages), ${pages.size} HTML files, ${[...links.values()].reduce((n, s) => n + s.size, 0)} internal links, ${pdfLinks.size} linked PDFs`)

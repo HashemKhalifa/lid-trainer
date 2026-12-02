@@ -34,10 +34,17 @@ self.addEventListener('activate', event => {
 const isAppPage = (request, url) =>
   request.mode === 'navigate' && url.pathname.startsWith(ROOT) && !url.pathname.startsWith(`${ROOT}en/`);
 
+/**
+ * The printable PDFs (pdf/einbuergerungstest-<land>.pdf, about 2 MB each) are left to the browser: never precached,
+ * never kept (a reader may ask for byte ranges, which a cache cannot answer), and offline a PDF link is not answered
+ * with the app shell; the browser says it is offline instead.
+ */
+const isPdf = url => url.pathname.endsWith('.pdf');
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== location.origin) return;
+  if (request.method !== 'GET' || url.origin !== location.origin || isPdf(url)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     if (request.url.includes('/data/images/')) {

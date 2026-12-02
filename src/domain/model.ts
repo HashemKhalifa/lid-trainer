@@ -83,5 +83,7 @@ export const AppState = Schema.Struct({
   /** Bookmarked questions ("Merken"), with when they were marked (epoch ms). */
   marked: Schema.Record(Schema.String, Schema.Finite),
   session: Schema.NullOr(Session),
+  /** The day of the real exam, a local calendar day `YYYY-MM-DD`; null when not entered. See domain/plan.ts. */
+  examDate: Schema.NullOr(Schema.String),
 })
 export type AppState = typeof AppState.Type

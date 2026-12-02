@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "node scripts/image-sizes.mjs && tsc --noEmit && vite build && node scripts/prerender.mjs",
+    "build": "node scripts/image-sizes.mjs && tsc --noEmit && vite build && node scripts/pdf.mjs && node scripts/prerender.mjs",
     "preview": "vite preview --host",
     "test": "vitest run",
     "serve": "node scripts/pages-server.mjs",

@@ -483,6 +483,37 @@ input[type=search]::-webkit-search-cancel-button {
 .odds dt small { color: var(--faint); font-size: .78rem; margin-left: 2px; }
 .odds dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 
+/* Prüfungstermin and Tagesziel: the foot of the same card, under one more hairline. */
+.plan { margin: 12px 0 0; padding-top: 4px; border-top: 1px solid var(--line); }
+.plan p { line-height: 1.4; }
+.plan-set { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; min-height: 44px; margin-bottom: -6px;
+  color: var(--accent); font-size: .92rem; }
+.plan-set .ic { width: 1.1em; height: 1.1em; }
+.plan-date { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; font-size: .92rem; }
+.plan-date b { font-weight: 600; }
+.plan-date .nowrap { white-space: nowrap; }
+.plan-change { border: 0; background: none; padding: 0 2px; min-height: 44px; color: var(--accent); font-size: .88rem; flex: none; }
+.goal { display: grid; gap: 8px; padding: 4px 0 2px; }
+.goal > p:first-child { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: .92rem; }
+.goal b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.goalbar { height: 4px; border-radius: 2px; background: var(--new); overflow: hidden; }
+.goalbar i { display: block; height: 100%; width: calc(var(--done) * 100%); background: var(--learning); border-radius: 2px; }
+.goal.reached .goalbar i { background: var(--right); }
+.goal-go { margin-top: 4px; min-height: 46px; font-size: .95rem; }
+.plan-past { margin: 4px 0 2px; }
+.plan-past button { min-height: 46px; }
+.plan-edit { display: grid; gap: 10px; padding-top: 0; }
+.plan-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.plan-field span { color: var(--muted); font-size: .92rem; }
+input[type=date] {
+  font: inherit; font-size: 16.5px; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 12px;
+  padding: 8px 12px; min-height: 44px; min-width: 9.5em; max-width: 60%; -webkit-appearance: none; appearance: none; text-align: right;
+}
+input[type=date]::-webkit-date-and-time-value { text-align: right; }
+input[type=date]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .6; }
+.plan-remove { border: 0; background: none; padding: 0; min-height: 44px; color: var(--muted); font-size: .88rem; justify-self: center; }
+@media (hover: hover) and (pointer: fine) { .plan-set:hover, .plan-change:hover, .plan-remove:hover { text-decoration: underline; text-underline-offset: 3px; } }
+
 /* Exam scores as an ink line between the two pass marks (15 dashed, 17 dashed green). */
 .trend { display: block; overflow: visible; }
 .trend line { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
@@ -516,6 +547,27 @@ input[type=search]::-webkit-search-cancel-button {
 .mark-toggle.on .ic path { fill: currentColor; }
 @media (hover: hover) and (pointer: fine) {
   .mark-toggle:not(.on):hover { color: var(--ink); background: transparent; }
+}
+
+/* ---------- Vorlesen ---------- */
+/* In the markup everywhere it belongs (prerendered pages too), so its room is always kept; visible only once the app
+   has found a German voice (html.can-speak, set by src/main.ts). Hidden by visibility, never removed: nothing moves. */
+.speak-toggle {
+  position: relative; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--faint); display: grid; place-items: center; visibility: hidden;
+}
+.can-speak .speak-toggle { visibility: visible; }
+.speak-toggle::before { content: ""; position: absolute; inset: -6px; }
+.speak-toggle .ic { width: 20px; height: 20px; }
+.speak-toggle .ic + .ic { display: none; }
+.speak-toggle.on { color: var(--accent); }
+.speak-toggle.on .ic:first-child { display: none; }
+.speak-toggle.on .ic + .ic { display: block; }
+.speak-toggle.on .ic + .ic path { fill: currentColor; }
+.speak-key { display: none; }
+.can-speak .speak-key { display: inline; }
+@media (hover: hover) and (pointer: fine) {
+  .speak-toggle:not(.on):hover { color: var(--ink); background: transparent; }
 }
 
 /* ---------- catalog: swipe between pages ---------- */
@@ -558,6 +610,16 @@ a.button.primary { background: var(--accent); border-color: var(--accent); color
 .page-head .lead { margin-top: 10px; line-height: 1.6; color: var(--muted); }
 .links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 2px; padding: 0; list-style: none; line-height: 1.9; }
 .hub .card.question { margin-bottom: 14px; }
+
+/* Als PDF: a quiet line under home's actions and the catalog; the list of the 16 PDFs on /fragen-pdf. */
+.pdf-link { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 18px 0 4px; font-size: .92rem; color: var(--muted); }
+.pdf-link .ic { width: 18px; height: 18px; }
+.pdf-link a { color: var(--accent); text-underline-offset: 3px; min-height: 44px; display: inline-flex; align-items: center; }
+.pdf-list { list-style: none; margin: 0 2px; padding: 0; display: grid; grid-template-columns: 1fr; column-gap: 28px; }
+.pdf-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pdf-list a { color: var(--accent); text-underline-offset: 3px; font-weight: 600; }
+.pdf-list .small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (min-width: 620px) { .pdf-list { grid-template-columns: 1fr 1fr; } }
 
 /* Read by screen readers and search engines, not shown: e.g. "richtige Antwort" beside the check mark. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

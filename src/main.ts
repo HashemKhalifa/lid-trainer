@@ -8,8 +8,11 @@ import type { AppState, Choice, Explanation, Session } from './domain/model'
 import { STATES, StateCode } from './domain/model'
 import { type CatalogFilter, PRACTICE_SIZE, composeExam, learnQueue, poolFor, smartPick, statePractice, statusOf } from './domain/rules'
 import { jumpTarget } from './domain/search'
+import { dailyPlan, goalPool, dayOf, formatDay, parseDay, startOf } from './domain/plan'
+import { readAloud } from './domain/speech'
 import { Store, deviceLayer, exportBackup, importBackup } from './services/Store'
 import { installSwipes } from './ui/gestures'
+import { createSpeech } from './ui/speech'
 import * as view from './ui/view'
 
 const isStateCode = Schema.is(StateCode)
@@ -95,7 +98,7 @@ const program = Effect.gen(function* () {
   const store = yield* Store
   // A page the build prerendered (scripts/prerender.mjs) arrives with its content already in #app:
   //  - "question" (/frage/21): the app draws the same view again, without animation, scroll or flash;
-  //  - "static" (/bundesland/bayern, /thema/…, the full list at /katalog): the app leaves it as served.
+  //  - "static" (/bundesland/bayern, /thema/…, /fragen-pdf, the full list at /katalog): the app leaves it as served.
   const served = $('app').dataset.prerendered
   const servedRoute = parseRoute(location.pathname, location.search, BASE)
   const staticHtml = served === 'static' ? $('app').innerHTML : null
@@ -120,6 +123,8 @@ const program = Effect.gen(function* () {
   applyTheme(prefs.theme)
   // Whether the browser promised to keep our storage; the backup card says so quietly. Unknown until it answers.
   let persisted: boolean | null = null
+  /** The exam-date form on home is open. Any other screen closes it. */
+  let editingExam = false
   let lastPosition = ''
   let positionChangedAt = 0
   // A second tap that lands on the card that just replaced the one you tapped is a double tap, not an answer.
@@ -151,6 +156,60 @@ const program = Effect.gen(function* () {
    */
   let keptQuestion: string | null = null
 
+  // ---- Vorlesen ----
+  // The speaker button reads the card on screen (src/domain/speech.ts says what). Any new screen or card, and the app
+  // going to the background, stops it. Its state lives on the buttons, so a reading survives a redraw of the same card
+  // (an answer, Merken, EN).
+  const speech = createSpeech(() => syncSpeak())
+  /** The question being read, while it is. */
+  let speakingId: string | null = null
+  /** The card (render position) whose question was read before its answer was shown: the next tap reads the rest. */
+  let heardBefore: string | null = null
+  function syncSpeak() {
+    document.documentElement.classList.toggle('can-speak', speech.ready())
+    if (!speech.speaking()) speakingId = null
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('#app .speak-toggle')) {
+      const on = speakingId !== null && btn.dataset.arg === speakingId
+      btn.classList.toggle('on', on)
+      // A toggle keeps its name (WAI-ARIA APG): only aria-pressed says it reads; the tooltip may say what a tap does.
+      btn.setAttribute('aria-pressed', String(on))
+      btn.title = on ? 'Stopp' : 'Vorlesen'
+    }
+  }
+  const stopSpeaking = () => { if (speech.speaking()) speech.stop() }
+  /** The question card on screen that may be read aloud, and whether its answer shows. Never in the exam. */
+  const speakable = (): { readonly id: string; readonly revealed: boolean } | null => {
+    if (screen._tag === 'question') return { id: screen.id, revealed: true }
+    const s = state.session
+    if (screen._tag !== 'main' || !s || s.result !== null || s.mode === 'exam') return null
+    const id = s.ids[s.index]
+    return id === undefined ? null : { id, revealed: s.mode === 'learn' || s.picks[s.index] != null }
+  }
+  /** Tap (or V): reads the card, or stops when it is reading. Synchronous, inside the tap: iOS speaks only then. */
+  const toggleSpeak = (id: string | undefined) => {
+    if (speech.speaking()) return stopSpeaking()
+    const card = speakable()
+    const q = card && card.id === id ? catalog.byId.get(card.id) : undefined
+    if (!card || !q || !speech.ready()) return
+    const onlyReveal = card.revealed && heardBefore === lastPosition
+    const pieces = readAloud(q, { revealed: card.revealed, explanation: explain?.get(q.id)?.de, onlyReveal })
+    // The question was heard before its answer showed: this tap reads only the rest, once; later taps read the whole card.
+    if (!card.revealed) heardBefore = lastPosition
+    else if (onlyReveal) heardBefore = null
+    speakingId = q.id
+    const run = speech.speak(pieces)
+    syncSpeak()
+    // The explanation is not here yet (it loads with the first question page or session card): read it once it is.
+    if (card.revealed && explain === null) {
+      void fetchExplain().then(loaded => {
+        const de = loaded?.get(q.id)?.de
+        if (de) speech.append(run, readAloud(q, { revealed: true, explanation: de, onlyReveal: true }).slice(1))
+      })
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopSpeaking() })
+  addEventListener('pagehide', stopSpeaking)
+
   let lastCard: { readonly first: string; readonly index: number } | null = null
   // Keyboard users keep their place: after a new screen or card, focus lands on the next useful control.
   // Touch users never get programmatic focus (it would open the iOS keyboard on the catalog search).
@@ -166,10 +225,30 @@ const program = Effect.gen(function* () {
     }
   }
 
+  /** The local day home was last drawn for: its countdown, Tagesziel and the date field's min belong to that day. */
+  let renderedDay = formatDay(dayOf(Date.now()))
+  const renderedAt = () => {
+    const now = Date.now()
+    renderedDay = formatDay(dayOf(now))
+    return now
+  }
+  /** Home after local midnight (or back from the background on a new day) shows the new day, not yesterday's plan. */
+  const refreshHomeIfNewDay = () => {
+    if (document.visibilityState === 'visible' && state.session === null && screen._tag === 'main' && formatDay(dayOf(Date.now())) !== renderedDay) render()
+  }
+  const armMidnight = () => {
+    const now = Date.now()
+    const today = dayOf(now)
+    setTimeout(() => { refreshHomeIfNewDay(); armMidnight() }, startOf({ ...today, d: today.d + 1 }) - now + 1000)
+  }
+
   const render = () => {
     const s = state.session
+    if (screen._tag !== 'main' || s !== null) editingExam = false
     const position = `${screen._tag}:${screen._tag === 'question' ? screen.id : ''}:${s?.ids[0] ?? ''}:${s?.index ?? ''}:${s?.result !== null}`
     const moved = position !== lastPosition
+    // A new screen or card ends the reading of the last one.
+    if (moved) { stopSpeaking(); heardBefore = null }
     const app = $('app')
     const hydrate = hydrating
     hydrating = false
@@ -193,12 +272,14 @@ const program = Effect.gen(function* () {
       ? `[data-action="${CSS.escape(prev.dataset.action)}"]` + (prev.dataset.arg !== undefined ? `[data-arg="${CSS.escape(prev.dataset.arg)}"]` : ':not([data-arg])')
       : null
     if (screen._tag === 'question') wantExplain()
+    // Where cards can be read aloud, the explanation is read after the answer: have it ready before the tap.
+    else if (speech.ready() && s && s.result === null && s.mode !== 'exam') wantExplain()
     const html =
       screen._tag === 'browse' ? view.browse(state, catalog, browse, prefs)
       : screen._tag === 'question' && asked ? view.questionPage(state, asked, catalog, prefs, screen.overCatalog, explain)
       : screen._tag === 'static' && staticHtml !== null ? staticHtml
       : screen._tag === 'verlauf' ? view.verlauf(state)
-      : s === null ? view.home(state, catalog, prefs, persisted)
+      : s === null ? view.home(state, catalog, prefs, persisted, { now: renderedAt(), editingExam })
       : s.result !== null ? view.result(s, catalog, prefs)
       : view.session(state, s, catalog, prefs)
     const waiting = screen._tag === 'question' && explain === null ? screen.id : null
@@ -232,6 +313,7 @@ const program = Effect.gen(function* () {
       if (keyboardUser) focusBest(app)
     } else if (keep) app.querySelector<HTMLElement>(keep)?.focus({ preventScroll: true })
     lastPosition = position
+    syncSpeak()
     updateClock()
     if (s && s.result === null) Effect.runFork(prefetchAhead(s, catalog))
     syncHistory()
@@ -434,6 +516,7 @@ const program = Effect.gen(function* () {
         return
       case 'state':
       case 'topic':
+      case 'pdfs':
         // Only this page's own document has its content; elsewhere (the offline shell) the main screen stands in.
         screen = isServed(route) ? { _tag: 'static', route } : MAIN
         return
@@ -471,6 +554,23 @@ const program = Effect.gen(function* () {
     startState: () => { if (state.state) startWith('practice', statePractice(catalog.questions, state.state, state.progress, state.read, Date.now())) },
     startMarked: () => startWith('practice', smartPick(pool().filter(q => q.id in state.marked), state.progress, state.read, Infinity, Date.now())),
     startExam: () => { if (state.state) startWith('exam', composeExam(catalog.questions, state.state)) },
+    // What is left of today's goal towards the exam date, in practice priority.
+    startGoal: () => {
+      const now = Date.now()
+      const plan = dailyPlan(pool(), state.progress, state.read, state.examDate, now)
+      // Only questions not answered yet today (goalPool): finishing the session reaches the goal.
+      if (plan && plan.remaining > 0) startWith('practice', smartPick(goalPool(pool(), state.progress, now), state.progress, state.read, plan.remaining, now))
+    },
+    editExamDate: () => {
+      editingExam = true
+      render()
+      // Open the date wheel / calendar at once, while the tap still counts as the user's (showPicker needs that).
+      const input = document.querySelector<HTMLInputElement>('#exam-date')
+      input?.focus({ preventScroll: true })
+      try { input?.showPicker?.() } catch { /* not supported, or not allowed here: the field is there to tap */ }
+    },
+    cancelExamDate: () => { editingExam = false; render() },
+    clearExamDate: () => { editingExam = false; set({ type: 'setExamDate', date: null }); render() },
     retryWrong: () => {
       const s = state.session
       if (!s) return
@@ -500,6 +600,7 @@ const program = Effect.gen(function* () {
     },
     openVerlauf: () => { screen = { _tag: 'verlauf' }; render() },
     // Never during the exam: the switch is not on its cards, and keys check the mode.
+    speak: arg => toggleSpeak(arg),
     toggleMark: arg => { if (arg !== undefined && catalog.byId.has(arg)) dispatch({ type: 'toggleMark', id: arg, now: Date.now() }) },
     filter: arg => { browse = { ...browse, filter: arg as CatalogFilter, page: 0 }; render() },
     page: arg => turnPage(Number(arg)),
@@ -624,6 +725,22 @@ const program = Effect.gen(function* () {
     }
   })
 
+  // The exam-date form (Speichern, or Enter / Go in the field). Saved only on submit: iOS reports every turn
+  // of the date wheel as a change, and redrawing then would close the wheel under the finger.
+  document.addEventListener('submit', e => {
+    const form = e.target as HTMLFormElement
+    if (form.dataset.form !== 'examDate') return
+    e.preventDefault()
+    const input = form.querySelector<HTMLInputElement>('#exam-date')
+    if (!input) return
+    // The form may have stayed open across midnight: today's min, not the one it was drawn with.
+    input.min = formatDay(dayOf(Date.now()))
+    if (!input.checkValidity() || parseDay(input.value) === null || input.value < input.min) return void input.reportValidity()
+    editingExam = false
+    set({ type: 'setExamDate', date: input.value })
+    render()
+  })
+
   document.addEventListener('input', e => {
     const el = e.target as HTMLInputElement
     if (el.dataset.input !== 'search') return
@@ -687,6 +804,12 @@ const program = Effect.gen(function* () {
     // M merkt the question on screen (B too where it is not an answer letter: Lernen and a single question).
     const key = e.key.toLowerCase()
     if (screen._tag === 'question' && (key === 'm' || key === 'b')) return actions.toggleMark!(screen.id)
+    // V liest vor (or stops), wherever the card has the speaker button: not in the exam.
+    if (key === 'v') {
+      const card = speakable()
+      if (card) toggleSpeak(card.id)
+      return
+    }
     const s = state.session
     if (!s || s.result !== null || screen._tag !== 'main') return
     if (s.mode !== 'exam' && (key === 'm' || (key === 'b' && s.mode === 'learn'))) return actions.toggleMark!(s.ids[s.index])
@@ -716,7 +839,9 @@ const program = Effect.gen(function* () {
   // iOS freezes timers in the background; catch up on the exam deadline as soon as the app is visible again.
   const catchUp = () => {
     if (document.visibilityState === 'visible' && state.session?.deadline != null) dispatch({ type: 'tick', now: Date.now() })
+    refreshHomeIfNewDay()
   }
+  armMidnight()
   document.addEventListener('visibilitychange', catchUp)
   addEventListener('pageshow', catchUp)
 

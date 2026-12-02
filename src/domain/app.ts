@@ -1,4 +1,5 @@
 import type { AppState, Choice, Mode, Progress, Question, Session, StateCode } from './model'
+import { parseDay } from './plan'
 import { EXAM } from './rules'
 
 export type Action =
@@ -12,8 +13,9 @@ export type Action =
   | { readonly type: 'leave' }
   | { readonly type: 'restore'; readonly state: AppState }
   | { readonly type: 'toggleMark'; readonly id: string; readonly now: number }
+  | { readonly type: 'setExamDate'; readonly date: string | null }
 
-export const initialState: AppState = { state: 'BY', progress: {}, exams: [], read: {}, marked: {}, session: null }
+export const initialState: AppState = { state: 'BY', progress: {}, exams: [], read: {}, marked: {}, session: null, examDate: null }
 
 /** Enough for the Verlauf page's trend; older attempts say little about readiness today. */
 export const MAX_EXAM_HISTORY = 50
@@ -52,6 +54,11 @@ export const update = (byId: ReadonlyMap<string, Question>) => {
     if (action.type === 'setState') return { ...state, state: action.state }
     if (action.type === 'leave') return { ...state, session: null }
     if (action.type === 'restore') return { ...action.state, session: null }
+    // Only a real calendar day is kept; anything else (an empty date field) clears it.
+    if (action.type === 'setExamDate') {
+      const examDate = parseDay(action.date) === null ? null : action.date
+      return examDate === state.examDate ? state : { ...state, examDate }
+    }
     // Bookmarks are independent of any session, so they work on a result screen or in the catalog too.
     if (action.type === 'toggleMark') {
       const { [action.id]: was, ...rest } = state.marked

@@ -14,6 +14,7 @@ import type { CatalogFilter } from './rules'
  *   /<lernen|ueben|pruefung>/ergebnis   the result of that session
  *   /verlauf                            exam history
  *   /bundesland/bayern, /thema/geschichte  prerendered pages (scripts/prerender.mjs); the app leaves them in place
+ *   /fragen-pdf                         prerendered page listing the printable PDFs (/pdf/einbuergerungstest-<land>.pdf)
  *   /?land=by                           home, choosing that Bundesland once (the link on a Bundesland page)
  *
  * Anything else parses as home. Parsing never throws: a bad parameter falls back to its default.
@@ -35,6 +36,8 @@ export type Route =
   | { readonly _tag: 'verlauf' }
   | { readonly _tag: 'state'; readonly code: StateCode }
   | { readonly _tag: 'topic'; readonly topic: Topic }
+  /** /fragen-pdf: the prerendered list of the 16 printable PDFs. */
+  | { readonly _tag: 'pdfs' }
 
 const HOME: Route = { _tag: 'home' }
 
@@ -74,6 +77,13 @@ export const stateSlug = (code: StateCode) => slugify(STATES[code])
 const STATE_OF_SLUG: ReadonlyMap<string, StateCode> =
   new Map(Object.keys(STATES).filter(isStateCode).map(code => [stateSlug(code), code]))
 export const stateOfSlug = (slug: string): StateCode | null => STATE_OF_SLUG.get(slug.toLowerCase()) ?? null
+
+/**
+ * The printable PDF of a Bundesland's 310 questions (written by scripts/pdf.mjs at build time), relative to the
+ * app root: pdf/einbuergerungstest-bayern.pdf.
+ */
+export const pdfPath = (code: StateCode) => `pdf/einbuergerungstest-${stateSlug(code)}.pdf`
+const PDF_HUB = 'fragen-pdf'
 
 /** The topics of the general questions, as named in data/explain.json (state questions have the topic "Bundesland"). */
 export const TOPICS = [
@@ -166,6 +176,7 @@ export const parseRoute = (pathname: string, search: string, base: string): Rout
   if (head === undefined || head === 'index') return HOME
   if (head === 'katalog') return rest.length ? HOME : catalogOf(search)
   if (head === 'verlauf') return rest.length ? HOME : { _tag: 'verlauf' }
+  if (head === PDF_HUB) return rest.length ? HOME : { _tag: 'pdfs' }
   if (head === 'bundesland' || head === 'thema') {
     if (rest.length !== 1) return HOME
     if (head === 'thema') {
@@ -187,6 +198,7 @@ const pathOf = (r: Route): string => {
   switch (r._tag) {
     case 'home': return ''
     case 'verlauf': return 'verlauf'
+    case 'pdfs': return PDF_HUB
     case 'state': return `bundesland/${stateSlug(r.code)}`
     case 'topic': return `thema/${topicSlug(r.topic)}`
     case 'question': return `frage/${slugOf(r.id) ?? ''}`
@@ -220,7 +232,7 @@ export type Screen =
   /** `overCatalog`: opened from the catalog, so it is one layer above it (back returns to the list). */
   | { readonly _tag: 'question'; readonly id: string; readonly overCatalog: boolean }
   | { readonly _tag: 'verlauf' }
-  /** A prerendered page (a Bundesland, a topic, the full catalog) that the app leaves as it was served. */
+  /** A prerendered page (a Bundesland, a topic, the PDF list, the full catalog) that the app leaves as it was served. */
   | { readonly _tag: 'static'; readonly route: Route }
 
 export interface CatalogView {
